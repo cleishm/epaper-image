@@ -138,7 +138,7 @@ epi_err_t epi_grey_panel_init(
     p->presets = epi_grey_presets;
     p->preset_count = EPI_GREY_PRESET_COUNT;
     p->tables = &t->base;
-    epi_panel_id(p->id, EPI_PANEL_GREY, p->width, p->height, s->levels, n, p->detail_sigma, NULL, 0);
+    epi_panel_id(p->id, EPI_PANEL_GREY, p->width, p->height, s->levels, n, p->detail_sigma, NULL, 0, NULL);
     *out = p;
     return EPI_OK;
 }

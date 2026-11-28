@@ -57,34 +57,57 @@ static void compress(uint32_t h[8], const uint8_t block[64]) {
     h[7] += k;
 }
 
-void epi_sha256(const uint8_t* data, size_t len, uint8_t out[EPI_SHA256_LEN]) {
-    uint32_t h[8] = {
+void epi_sha256_init(epi_sha256_ctx_t* c) {
+    static const uint32_t h0[8] = {
         0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au, 0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
     };
-    size_t done = 0;
-    for (; len - done >= 64; done += 64) {
-        compress(h, data + done);
+    memcpy(c->h, h0, sizeof c->h);
+    c->len = 0;
+}
+
+void epi_sha256_update(epi_sha256_ctx_t* c, const uint8_t* data, size_t len) {
+    if (len == 0) {
+        return;
     }
-    /* The tail, 0x80, zeros and the bit length (big-endian) in one or two blocks. */
+    const size_t fill = (size_t)(c->len % 64);
+    c->len += len;
+    if (fill > 0) {
+        const size_t take = len < 64 - fill ? len : 64 - fill;
+        memcpy(c->block + fill, data, take);
+        data += take;
+        len -= take;
+        if (fill + take < 64) {
+            return;
+        }
+        compress(c->h, c->block);
+    }
+    for (; len >= 64; data += 64, len -= 64) {
+        compress(c->h, data);
+    }
+    if (len > 0) {
+        memcpy(c->block, data, len);
+    }
+}
+
+/* The tail, 0x80, zeros and the bit length (big-endian) in one or two blocks. */
+void epi_sha256_final(epi_sha256_ctx_t* c, uint8_t out[EPI_SHA256_LEN]) {
     uint8_t block[128] = {0};
-    const size_t rest = len - done;
-    if (rest > 0) {
-        memcpy(block, data + done, rest);
-    }
+    const size_t rest = (size_t)(c->len % 64);
+    memcpy(block, c->block, rest);
     block[rest] = 0x80;
     const size_t tail = rest < 56 ? 64 : 128;
-    const uint64_t bits = (uint64_t)len * 8u;
+    const uint64_t bits = c->len * 8u;
     for (unsigned i = 0; i < 8; i++) {
         block[tail - 1 - i] = (uint8_t)(bits >> (8 * i));
     }
-    compress(h, block);
+    compress(c->h, block);
     if (tail == 128) {
-        compress(h, block + 64);
+        compress(c->h, block + 64);
     }
     for (unsigned i = 0; i < 8; i++) {
-        out[4 * i] = (uint8_t)(h[i] >> 24);
-        out[4 * i + 1] = (uint8_t)(h[i] >> 16);
-        out[4 * i + 2] = (uint8_t)(h[i] >> 8);
-        out[4 * i + 3] = (uint8_t)h[i];
+        out[4 * i] = (uint8_t)(c->h[i] >> 24);
+        out[4 * i + 1] = (uint8_t)(c->h[i] >> 16);
+        out[4 * i + 2] = (uint8_t)(c->h[i] >> 8);
+        out[4 * i + 3] = (uint8_t)c->h[i];
     }
 }

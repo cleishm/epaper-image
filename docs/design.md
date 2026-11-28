@@ -41,6 +41,7 @@ label S1 to S7:
 | S3 tone and detail | tone curve on the base, local detail added back | L\*src, base | new L\* |
 | S4 colour | vibrance on a\*b\*, veil on L\* | CIELAB | CIELAB |
 | neutral cast | the panel's a\*b\* offset for greys, by L\* | CIELAB | CIELAB |
+| cast field | the panel's a\*b\* offset away from the grey axis, by the colour in the hull; runs S5 itself | CIELAB | XYZ inside the ink hull |
 | S5 gamut | in-gamut test in XYZ; out-of-hull pixels moved onto the hull | CIELAB | XYZ inside the ink hull |
 | S6 target | XYZ to linear sRGB | XYZ | target t |
 | S7 error diffusion | nearest ink, damped serpentine Floyd–Steinberg | t and the diffused error | ink index |
@@ -217,11 +218,14 @@ the split. A colour panel's struct also holds:
 - each ink's linear sRGB and ink-relative OKLab (Q16);
 - n̂ = w/|w|, the white ink's direction in linear sRGB (Q16);
 - the neutral-cast offsets, a\* and b\* at each integer L\* 0..100 (Q8), and
-  whether the panel has them (`has_neutral`; see [Neutral cast](#neutral-cast)).
+  whether the panel has them (`has_neutral`; see [Neutral cast](#neutral-cast));
+- the cast field's first node and node counts, a pointer to its a\*, b\* offsets
+  (Q8 in int16) and whether the panel has one (`has_cast_field`; see
+  [Cast field](#cast-field)). The offsets are not part of the struct.
 
 A grey panel's struct holds instead each level's Y relative to the lightest
 (`level_y`, Q16) and the decision thresholds between levels (`level_thr`,
-Q16). On a 64-bit host the colour tables are 2,520 B and the grey tables 260 B.
+Q16). On a 64-bit host the colour tables are 2,536 B and the grey tables 260 B.
 A panel has at most 16 inks and a kernel radius of at most 32.
 
 Both kinds of table can be generated offline by `tools/panelgen` and committed
@@ -489,6 +493,65 @@ charts, and from blind nulling picks on the panel.
   few dots, and the offset would add sparse blue dots there, which read as grain.
 - It is a property of the panel, not a knob of the intent: it corrects the glass,
   so every preset and every image gets it.
+
+### Cast field
+
+A colour panel can also carry an offset for colours away from the grey axis: a
+grid of a\*, b\* pairs g over ink-relative CIELAB (`epi_cast_field_t`), its nodes 5
+apart on each axis, interpolated trilinearly. Where a panel has one, the neutral
+cast and S5 of a pixel become
+
+```
+q = S5(S4 colour)                      the intended colour, in the hull
+C*(q) ≤ 2:        the target without the field
+P = q + n(L*q) + g(q′)                 q′ is q with its chroma reduced by 2
+P in the hull:    the target is P
+otherwise:        M = the cusp move of P
+                  v = 1 − ss(|M − P|, 0, 4)
+                  T = p + v · (P − p)  p is the target without the field
+                  the target is S5(T)
+```
+
+with n the neutral-cast offset, here taken in full, and |M − P| the CIELAB
+distance. A q′ beyond the grid takes the nearest edge's offsets.
+
+On the EL133UF1 the shift that the neutral cast corrects on greys is found on
+most mixed colours: a dithered mix of several inks reads 5 to 9 b\* yellower on
+the glass than the area mix of its inks, where a colour drawn in nearly one ink
+does not. The field holds what brings each intended colour back to its place
+relative to the grey of the same L\*.
+
+- The field is indexed by q, the colour after gamut mapping, because the shift
+  follows the ink mix and q is what decides the mix. Chroma before S5 does not: a
+  saturated source that the hull compresses is drawn in much the same mix as a
+  grey, and carries a grey's shift. That is also why n is taken in full here and
+  not faded by the S4 chroma.
+- g is zero on the grey axis and q′ drops 2 of chroma, so every colour within
+  chroma 2 of the axis is left to the neutral cast alone. A source grey lands
+  within chroma 1.6 of the axis after partial adaptation, so greys keep the bits
+  they have without the field.
+- A P outside the hull is a colour the inks cannot make. Gamut-mapping it as
+  asked would give its hue and pay in chroma: saturated reds lose chroma and
+  pinks turn to a grey-purple dither. So the offset fades out with the distance
+  P lies outside, and from a distance of 4 the pixel is the one the panel gives
+  without the field. On the EL133UF1 that leaves the saturated reds and magentas
+  uncorrected, chroma kept in preference to hue.
+- The cost is a second gamut map for the pixels whose S4 colour is outside the
+  hull, and up to two more cusp moves where P is: on photographs about twice the
+  cusp moves per pixel. On an ESP32-S3 that is 1.2 to 1.3 times the frame time
+  on most photographs, and 1.76 times on one with much saturated colour near the
+  hull's surface.
+- Like the neutral cast it is a property of the panel, not a knob of the intent.
+  Because of its cost a conversion can leave it out
+  (`epi_config_t.skip_colour_correction`): the pixel then takes the path of a
+  panel without a field, so the output and the time are those of that panel.
+
+The EL133UF1's field comes from photos of charts of the library's own dithers,
+each colour's shift taken as its measured colour less the area mix of the solid
+inks in the same photo, and smoothed over CIELAB. A node's offset is the shift
+at the grey of its L\* less the shift at the node's colour, so that a colour
+ends as far from that grey as intended. The nodes span L\* 30 to 100, a\* −20 to
+50 and b\* −50 to 70, which covers the hull.
 
 ### S5: gamut mapping
 
@@ -851,8 +914,9 @@ the Default, Soft and Deep of [Presets](#presets).
 
 `epi_colour_panel_init` builds a colour panel at runtime from measured inks, in
 caller storage of `epi_colour_panel_size` bytes (any alignment; the size includes
-the slack), which is 2,703 B on a 64-bit host. The storage holds the
-`epi_panel_t`, its tables and a copy of the inks; the name is kept by pointer.
+the slack), which is 2,735 B on a 64-bit host. The storage holds the
+`epi_panel_t`, its tables and a copy of the inks; the name and a cast field's
+offsets are kept by pointer.
 The panel's presets are `epi_colour_presets`: the four of [Presets](#presets),
 EL133UF1's values, shared by every runtime colour panel.
 
@@ -908,6 +972,9 @@ is q(x, n) = sign(x)·⌊|x|·2^n + 0.5⌋ throughout.
   Init checks the knots with the rest of the config's structure, so
   `epi_colour_panel_size` judges them too: at most 16, L\* strictly ascending in
   [0, 100], and a\* and b\* in [−30, 30].
+- **Cast field.** The config's grid, copied, and its offsets by reference
+  ([Cast field](#cast-field)). Init checks it with the knots: 2 to 32 nodes on each
+  axis, the first L\* node in [0, 95], and every offset in [−30, 30].
 
 The optional progress callback of `epi_colour_panel_config_t` is called after each
 hue of the cusp search and sees no tables, so it can't affect the panel's determinism;
@@ -1088,6 +1155,7 @@ away from zero (`epi_round_shift`, or a rounded division by a constant).
 | tone table T / gain table g | Q8 / Q16, 401 knots at 1/4 L\* |
 | cusp move L\*, C\*, anchor | Q16 L\* units; s in Q16 |
 | cusp table | Q8 in uint16 |
+| cast field offsets / cell fractions | Q8 in int16 / Q16 |
 | hull normals / offsets | Q16 / Q32 |
 | OKLab, diffused error, working value | Q16 in int32 |
 | damping coefficients | Q24 |
@@ -1202,17 +1270,22 @@ A built-in colour panel's tables come from the library's own derivation
 ([Colour panels from inks](#colour-panels-from-inks)). panelgen compiles
 `tools/panelgen/colour_tables.c` with `src/epi_colour_panel.c` and the sources it
 links, with the library's floating-point flags, and that program runs
-`epi_colour_panel_init` on the panel's size, inks, codes and σ, and on the knots of
-its neutral-cast JSON if `panels.py` names one (`neutral`), and prints the tables
+`epi_colour_panel_init` on the panel's size, inks, codes and σ, on the knots of
+its neutral-cast JSON if `panels.py` names one (`neutral`) and on the grid of its
+cast-field JSON if it names one (`cast_field`), and prints the tables
 and the ID. The
-EL133UF1's is `tools/panelgen/measurements/el133uf1-neutral-2026-11-05.json`,
-`{"panel", "source", "knots": [[L*, a*, b*], ...]}`. `gen.py` renders the integers
-the program prints, beside the panel's own presets. Generating
+EL133UF1's are `tools/panelgen/measurements/el133uf1-neutral-2026-11-05.json`,
+`{"panel", "source", "knots": [[L*, a*, b*], ...]}`, and
+`tools/panelgen/measurements/el133uf1-cast-field-2026-11-27.json`,
+`{"panel", "source", "origin": [L*, a*, b*], "counts": [L*, a*, b*], "offsets": [[a*, b*], ...]}`
+with the offsets in Q8. `gen.py` renders the integers
+the program prints, the field's offsets as a const array the tables point at,
+beside the panel's own presets. Generating
 a colour panel therefore needs a C compiler, and gives the panel
 `epi_colour_panel_init` builds from the same inputs: `test_colour_panel_el133uf1`
 requires every table field and the ID to match, on every target the suite runs on.
 
-Inks, a σ or knots the derivation refuses, or presets `epi_intent_init` would
+Inks, a σ, knots or a cast field the derivation refuses, or presets `epi_intent_init` would
 refuse, fail generation with the reason, and nothing is written.
 
 ### Inputs SHA-256 and the check mode
@@ -1220,8 +1293,8 @@ refuse, fail generation with the reason, and nothing is written.
 Each generated file starts with the command that produced it and an
 **Inputs SHA-256**: the SHA-256 of a canonical JSON (sorted keys, compact)
 of the generator's inputs. For a colour panel that is the panel definition, the
-ink table, the neutral-cast JSON (parsed, so line endings don't change it) and a
-format version.
+ink table, the neutral-cast and cast-field JSON (parsed, so line endings don't
+change them) and a format version.
 For a grey glass it is the glass definition, the SHA-256 of the levels JSON's
 bytes, the sRGB inputs and the grey rules. A changed hash in a diff therefore says
 that an input changed, not just the output.
@@ -1273,9 +1346,12 @@ which every integer is little-endian: the ASCII tag `epi-panel-id-v1`, the kind
 (1 grey, 2 colour), the width and height (u16 each), the ink count (u8) and each
 ink's code and measured sRGB8 (u8 each), σ's binary32 bits, and the neutral-cast
 knot count (u8, 0 for grey) and each knot's L\*, a\* and b\* binary32 bits, with
-−0 written as +0 since init treats the two alike. What is in is exactly what
+−0 written as +0 since init treats the two alike. A panel with a cast field adds
+the field's first node (i8 each), its node counts (u8 each) and every offset
+(i16); a panel without one adds nothing, so its ID is the same as if the library
+had no such field. What is in is exactly what
 reaches the panel bits: the codes are what the panel is sent, the measured
-colours and knots drive the tables, σ the kernel, and a frame is rendered at
+colours, knots and field drive the tables, σ the kernel, and a frame is rendered at
 the size. The names are out, because they change nothing, and so
 are the nominal colours, which reach only nominal previews and a colour init's
 checks of which inks are white and black: those accept or refuse inks but change

@@ -15,8 +15,8 @@ import pytest
 
 from panelgen import PANELGEN_DIR, REPO, PanelError
 from panelgen.__main__ import main
-from panelgen.gen import (_colour_tables_program, check_presets, derive, kernel_q15, neutral_json, outputs,
-                          panel_inputs, q, render_panel, render_srgb)
+from panelgen.gen import (_colour_tables_program, cast_field_json, check_presets, derive, kernel_q15, neutral_json,
+                          outputs, panel_inputs, q, render_panel, render_srgb)
 from panelgen.palette import BUILTIN_TABLES
 from panelgen.panels import EL133UF1, PANELS, Panel, Preset
 
@@ -153,6 +153,16 @@ def test_rendered_values_match_derived(t):
     for f in ("lin_to_panel_adapt", "ink_oklab", "hull_n", "neutral_q8"):
         assert _ints_after(text, f) == [v for row in t.ints[f] for v in row], f
     assert ".has_neutral = 1," in text
+    # The field's offsets reach the C and come back as the JSON's, and the tables point at them.
+    field = cast_field_json(EL133UF1)
+    flat = [v for o in field["offsets"] for v in o]
+    assert t.ints["has_cast_field"] == 1 and t.ints["cast_field"] == field["origin"] + field["counts"]
+    assert t.ints["cast_field_q8"] == flat
+    m = re.search(r"static const int16_t el133uf1_cast_field_q8\[(\d+)\] = \{\n(.*?)\n\};", text, re.S)
+    assert int(m.group(1)) == len(flat) and [int(v) for v in re.findall(r"-?\d+", m.group(2))] == flat
+    assert ".has_cast_field = 1," in text and ".cast_field =\n" in text and ".offsets = el133uf1_cast_field_q8," in text
+    for k, v in zip(("lstar0", "a0", "b0", "lstar_count", "a_count", "b_count"), field["origin"] + field["counts"]):
+        assert f"            .{k} = {v}," in text
 
 
 def test_id_is_the_canonical_serialisation(t):
@@ -165,6 +175,9 @@ def test_id_is_the_canonical_serialisation(t):
         blob += struct.pack("<4B", code, *measured)
     blob += struct.pack("<fB", p.detail_sigma, len(knots))
     blob += b"".join(struct.pack("<f", v if v != 0 else 0.0) for k in knots for v in k)  # -0 as +0
+    field = cast_field_json(p)
+    blob += struct.pack("<3b3B", *field["origin"], *field["counts"])
+    blob += struct.pack(f"<{2 * len(field['offsets'])}h", *(v for o in field["offsets"] for v in o))
     assert t.ints["id"] == list(hashlib.sha256(blob).digest()[:16])
     text = outputs([EL133UF1])["src/panels/el133uf1.c"][0]
     m = re.search(r"\.id =\n        \{\n(.*?)\n        \},\n", text, re.S)
@@ -193,6 +206,51 @@ def test_no_neutral_json_no_table():
     d = derive(replace(EL133UF1, neutral=None))
     assert d.ints["has_neutral"] == 0 and all(v == [0, 0] for v in d.ints["neutral_q8"])
     assert "neutral" not in render_panel(d)[1].split("*/", 1)[1]
+
+
+def _with_field(tmp_path, data):
+    path = tmp_path / "field.json"
+    path.write_text(json.dumps(data))
+    return replace(EL133UF1, cast_field=str(path))
+
+
+def _small_field(**kw):
+    return {"panel": "el133uf1", "origin": [30, -20, -50], "counts": [2, 2, 3], "offsets": [[1, -1]] * 12, **kw}
+
+
+def test_cast_field_json_is_an_input(tmp_path, t):
+    data = json.loads((REPO / EL133UF1.cast_field).read_text())
+    assert panel_inputs(_with_field(tmp_path, data))["cast_field"] == data
+    data["offsets"][100][1] += 1
+    edited = derive(_with_field(tmp_path, data))
+    assert render_panel(edited)[0] != render_panel(t)[0] and edited.ints["id"] != t.ints["id"]
+    assert [i for i, (a, b) in enumerate(zip(t.ints["cast_field_q8"], edited.ints["cast_field_q8"])) if a != b] == [201]
+
+
+def test_no_cast_field_json_no_field():
+    d = derive(replace(EL133UF1, cast_field=None))
+    assert d.ints["has_cast_field"] == 0 and d.ints["cast_field_q8"] == []
+    assert "cast" not in render_panel(d)[1].split("*/", 1)[1]
+    # Without a field the ID is the serialisation without one.
+    assert d.ints["id"] != derive(EL133UF1).ints["id"]
+
+
+@pytest.mark.parametrize("data, message", [
+    (_small_field(counts=[1, 2, 6]), r"cast field count outside 2\.\.32"),
+    (_small_field(origin=[96, -20, -50]), r"cast field L\* origin outside \[0, 95\]"),
+    (_small_field(offsets=[[1, -1]] * 11 + [[7681, 0]]), r"cast field offset outside \[-30, 30\]"),
+    (_small_field(panel="other"), "is not for panel el133uf1"),
+    (_small_field(origin=[30, -20, 128]), "origin must be 3 integers in -128..127"),
+    (_small_field(origin=[30, -20]), "origin must be 3 integers"),
+    (_small_field(counts=[2, 2, 256]), "counts must be 3 integers in 0..255"),
+    (_small_field(counts=[2, 2, 2.0]), "counts must be 3 integers"),
+    (_small_field(offsets=[[1, -1]] * 11), "offsets must be counts' product"),
+    (_small_field(offsets=[[1, -1]] * 11 + [[1]]), "offsets must be counts' product"),
+    (_small_field(offsets=[[1, -1]] * 11 + [[1, 32768]]), "offsets must be counts' product"),
+])
+def test_bad_cast_field_fails_generation(tmp_path, data, message):
+    with pytest.raises(PanelError, match=message):
+        derive(_with_field(tmp_path, data))
 
 
 @pytest.mark.parametrize("data, message", [

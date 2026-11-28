@@ -88,7 +88,7 @@ static const epi_panel_t* build_neutral(
     const epi_neutral_knot_t* knots,
     size_t knot_count
 ) {
-    epi_colour_panel_config_t cfg = {"TEST", 640, 480, inks, n, sigma, NULL, NULL, knots, knot_count};
+    epi_colour_panel_config_t cfg = {"TEST", 640, 480, inks, n, sigma, NULL, NULL, knots, knot_count, NULL};
     return build_cfg(st, &cfg);
 }
 
@@ -115,6 +115,14 @@ static const epi_neutral_knot_t el133_neutral[14] = {
     {93.4f, 0.0f, 0.0f},
 };
 
+/* The grid of tools/panelgen/measurements/el133uf1-cast-field-2026-11-27.json; its offsets are the generated
+ * panel's, which test_colour_panel_el133uf1 holds to the JSON's by the ID. */
+static const epi_cast_field_t* el133_field(void) {
+    static epi_cast_field_t f = {30, -20, -50, 15, 15, 25, NULL};
+    f.offsets = epi_colour_tables(epi_panel_el133uf1.tables)->cast_field.offsets;
+    return &f;
+}
+
 /* The shipped panel's inputs, so its ID matches too. */
 static const epi_panel_t* panel_el133(void) {
     static storage_t st;
@@ -122,7 +130,17 @@ static const epi_panel_t* panel_el133(void) {
     if (p == NULL) {
         const epi_panel_t* g = &epi_panel_el133uf1;
         const epi_colour_panel_config_t cfg = {
-            g->name, g->width, g->height, g->inks, g->ink_count, g->detail_sigma, NULL, NULL, el133_neutral, 14
+            g->name,
+            g->width,
+            g->height,
+            g->inks,
+            g->ink_count,
+            g->detail_sigma,
+            NULL,
+            NULL,
+            el133_neutral,
+            14,
+            el133_field()
         };
         p = build_cfg(&st, &cfg);
     }
@@ -152,7 +170,7 @@ static const epi_panel_t* panel_cube(void) {
 void test_colour_panel_validation(void) {
     static storage_t st;
     const epi_panel_t sentinel = {0};
-    const epi_colour_panel_config_t ok = {"TEST", 800, 480, inks5, 5, 6.0f, NULL, NULL, NULL, 0};
+    const epi_colour_panel_config_t ok = {"TEST", 800, 480, inks5, 5, 6.0f, NULL, NULL, NULL, 0, NULL};
     size_t size = epi_colour_panel_size(&ok);
     TEST_ASSERT_NOT_EQUAL(0, size);
 
@@ -171,7 +189,7 @@ void test_colour_panel_validation(void) {
     TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(&ok, st.bytes, size, NULL, &why));
     TEST_ASSERT_EQUAL_STRING("storage or out is NULL", why);
     /* An invalid config is reported as such even when the storage is NULL too. */
-    const epi_colour_panel_config_t four_inks = {"TEST", 800, 480, inks5, 4, 6.0f, NULL, NULL, NULL, 0};
+    const epi_colour_panel_config_t four_inks = {"TEST", 800, 480, inks5, 4, 6.0f, NULL, NULL, NULL, 0, NULL};
     why = "stale";
     TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(&four_inks, NULL, 0, &p, &why));
     TEST_ASSERT_EQUAL_STRING("a colour panel needs 5 to 16 inks", why);
@@ -248,8 +266,44 @@ void test_colour_panel_validation(void) {
         knot_order_reason,
     };
     enum { NBAD_KNOTS = sizeof bad_knots / sizeof bad_knots[0] };
-    const char* bad_reason[15 + NBAD_KNOTS];
-    epi_colour_panel_config_t bad[15 + NBAD_KNOTS];
+    /* Fields of 2 x 2 x 2 nodes, one value of which breaks a rule (a count is judged before the offsets are read). */
+    static int16_t offsets[2 * 8];
+    static const int16_t bad_offsets[][2] = {{0, -7681}, {7681, 0}, {INT16_MIN, 0}, {0, INT16_MAX}};
+    const epi_cast_field_t field_ok = {0, -128, 127, 2, 2, 2, offsets};
+    epi_cast_field_t bad_fields[13];
+    const char* const bad_field_reason[13] = {
+        "cast field count outside 2..32",
+        "cast field count outside 2..32",
+        "cast field count outside 2..32",
+        "cast field count outside 2..32",
+        "cast field count outside 2..32",
+        "cast field count outside 2..32",
+        "cast field L* origin outside [0, 95]",
+        "cast field L* origin outside [0, 95]",
+        "cast field offsets is NULL",
+        "cast field offset outside [-30, 30]",
+        "cast field offset outside [-30, 30]",
+        "cast field offset outside [-30, 30]",
+        "cast field offset outside [-30, 30]",
+    };
+    for (int i = 0; i < 13; i++) {
+        bad_fields[i] = field_ok;
+    }
+    bad_fields[0].lstar_count = 1;
+    bad_fields[1].lstar_count = 33;
+    bad_fields[2].a_count = 1;
+    bad_fields[3].a_count = 33;
+    bad_fields[4].b_count = 0;
+    bad_fields[5].b_count = 33;
+    bad_fields[6].lstar0 = -1;
+    bad_fields[7].lstar0 = 96;
+    bad_fields[8].offsets = NULL;
+    for (int i = 0; i < 4; i++) {
+        bad_fields[9 + i].offsets = bad_offsets[i];
+    }
+    enum { NBAD_FIELDS = sizeof bad_fields / sizeof bad_fields[0] };
+    const char* bad_reason[15 + NBAD_KNOTS + NBAD_FIELDS];
+    epi_colour_panel_config_t bad[15 + NBAD_KNOTS + NBAD_FIELDS];
     size_t nbad = 0;
     bad_reason[nbad] = "name or inks is NULL";
     bad[nbad] = ok, bad[nbad++].name = NULL;
@@ -285,6 +339,10 @@ void test_colour_panel_validation(void) {
         bad_reason[nbad] = bad_knot_reason[i];
         bad[nbad] = ok, bad[nbad].neutral = bad_knots[i], bad[nbad++].neutral_count = 2;
     }
+    for (size_t i = 0; i < NBAD_FIELDS; i++) {
+        bad_reason[nbad] = bad_field_reason[i];
+        bad[nbad] = ok, bad[nbad++].cast_field = &bad_fields[i];
+    }
     TEST_ASSERT_EQUAL_size_t(sizeof bad / sizeof bad[0], nbad);
     for (size_t i = 0; i < nbad; i++) {
         TEST_ASSERT_EQUAL_size_t(0, epi_colour_panel_size(&bad[i]));
@@ -299,7 +357,7 @@ void test_colour_panel_validation(void) {
     static const epi_ink_t all_black[5] = {
         INK(0, 0, 0, 0), INK(1, 0, 0, 0), INK(2, 0, 0, 0), INK(3, 0, 0, 0), INK(4, 0, 0, 0)
     };
-    epi_colour_panel_config_t cfg = {"TEST", 1, 1, all_black, 5, FLT_TRUE_MIN, NULL, NULL, NULL, 0};
+    epi_colour_panel_config_t cfg = {"TEST", 1, 1, all_black, 5, FLT_TRUE_MIN, NULL, NULL, NULL, 0, NULL};
     TEST_ASSERT_EQUAL_size_t(size, epi_colour_panel_size(&cfg));
     cfg.detail_sigma = 10.5f;
     TEST_ASSERT_EQUAL_size_t(size, epi_colour_panel_size(&cfg));
@@ -311,6 +369,24 @@ void test_colour_panel_validation(void) {
     cfg.neutral = knots;
     cfg.neutral_count = 16;
     TEST_ASSERT_EQUAL_size_t(size, epi_colour_panel_size(&cfg));
+    /* A field's range ends: the offsets' and L* origin's, and 32 nodes on each axis in turn. */
+    offsets[0] = -7680;
+    offsets[15] = 7680;
+    cfg.cast_field = &field_ok;
+    TEST_ASSERT_EQUAL_size_t(size, epi_colour_panel_size(&cfg));
+    epi_cast_field_t f = field_ok;
+    f.lstar0 = 95;
+    cfg.cast_field = &f;
+    TEST_ASSERT_EQUAL_size_t(size, epi_colour_panel_size(&cfg));
+    int16_t* big = xmalloc(2 * 32 * 4 * sizeof *big);
+    memset(big, 0, 2 * 32 * 4 * sizeof *big);
+    for (int axis = 0; axis < 3; axis++) {
+        f = field_ok;
+        f.offsets = big;
+        *(axis == 0 ? &f.lstar_count : axis == 1 ? &f.a_count : &f.b_count) = 32;
+        TEST_ASSERT_EQUAL_size_t(size, epi_colour_panel_size(&cfg));
+    }
+    free(big);
 }
 
 /* ---- the presets ------------------------------------------------------------------ */
@@ -359,6 +435,15 @@ static void assert_tables_equal_generated(const epi_panel_t* p) {
     TEST_ASSERT_EQUAL_INT32_ARRAY(r->nhat, t->nhat, 3);
     TEST_ASSERT_EQUAL_UINT8(r->has_neutral, t->has_neutral);
     TEST_ASSERT_EQUAL_INT16_ARRAY(&r->neutral_q8[0][0], &t->neutral_q8[0][0], 2 * EPI_NEUTRAL_LEN);
+    TEST_ASSERT_EQUAL_UINT8(r->has_cast_field, t->has_cast_field);
+    const epi_cast_field_t *rf = &r->cast_field, *tf = &t->cast_field;
+    TEST_ASSERT_EQUAL_INT8(rf->lstar0, tf->lstar0);
+    TEST_ASSERT_EQUAL_INT8(rf->a0, tf->a0);
+    TEST_ASSERT_EQUAL_INT8(rf->b0, tf->b0);
+    TEST_ASSERT_EQUAL_UINT8(rf->lstar_count, tf->lstar_count);
+    TEST_ASSERT_EQUAL_UINT8(rf->a_count, tf->a_count);
+    TEST_ASSERT_EQUAL_UINT8(rf->b_count, tf->b_count);
+    TEST_ASSERT_EQUAL_INT16_ARRAY(rf->offsets, tf->offsets, 2 * rf->lstar_count * rf->a_count * rf->b_count);
 }
 
 void test_colour_panel_el133uf1(void) {
@@ -429,7 +514,7 @@ void test_colour_panel_neutral(void) {
 static void assert_rejected(const epi_ink_t* inks, size_t n, const char* reason) {
     static storage_t st;
     /* Sizing doesn't look at the inks. */
-    const epi_colour_panel_config_t cfg = {"TEST", 800, 480, inks, n, 6.0f, NULL, NULL, NULL, 0};
+    const epi_colour_panel_config_t cfg = {"TEST", 800, 480, inks, n, 6.0f, NULL, NULL, NULL, 0, NULL};
     TEST_ASSERT_NOT_EQUAL(0, epi_colour_panel_size(&cfg));
     const epi_panel_t sentinel = {0};
     const epi_panel_t* p = &sentinel;
@@ -544,7 +629,7 @@ void test_colour_panel_black_is_darkest_nominal(void) {
 
 /* Why init rejected the inks; NULL if it accepted them. */
 static const char* init_reason(storage_t* st, const epi_ink_t* inks, size_t n) {
-    const epi_colour_panel_config_t cfg = {"TEST", 640, 480, inks, n, 6.0f, NULL, NULL, NULL, 0};
+    const epi_colour_panel_config_t cfg = {"TEST", 640, 480, inks, n, 6.0f, NULL, NULL, NULL, 0, NULL};
     const epi_panel_t* p = NULL;
     const char* why = NULL;
     epi_colour_panel_init(&cfg, st->bytes, sizeof st->bytes, &p, &why);
@@ -622,11 +707,12 @@ static epi_err_t init_probed(
     float sigma,
     const epi_neutral_knot_t* knots,
     size_t knot_count,
+    const epi_cast_field_t* field,
     probe_t* pr,
     const epi_panel_t** p,
     const char** why
 ) {
-    epi_colour_panel_config_t cfg = {"TEST", 640, 480, inks, n, sigma, probe_progress, pr, knots, knot_count};
+    epi_colour_panel_config_t cfg = {"TEST", 640, 480, inks, n, sigma, probe_progress, pr, knots, knot_count, field};
     pr->self = pr;
     pr->calls = 0;
     pr->bad = 0;
@@ -648,7 +734,9 @@ void test_colour_panel_progress(void) {
     const char* why;
 
     pr.cancel_at = 1;
-    TEST_ASSERT_EQUAL_INT(EPI_ERR_CANCELLED, init_probed(&st, inks, n, sigma, el133_neutral, 14, &pr, &p, &why));
+    TEST_ASSERT_EQUAL_INT(
+        EPI_ERR_CANCELLED, init_probed(&st, inks, n, sigma, el133_neutral, 14, el133_field(), &pr, &p, &why)
+    );
     TEST_ASSERT_NULL(p);
     TEST_ASSERT_NULL(why);
     TEST_ASSERT_EQUAL_UINT(1, pr.calls);
@@ -656,7 +744,7 @@ void test_colour_panel_progress(void) {
 
     /* Counts to the end, then the same panel as the generated one. */
     pr.cancel_at = 0;
-    TEST_ASSERT_EQUAL_INT(EPI_OK, init_probed(&st, inks, n, sigma, el133_neutral, 14, &pr, &p, &why));
+    TEST_ASSERT_EQUAL_INT(EPI_OK, init_probed(&st, inks, n, sigma, el133_neutral, 14, el133_field(), &pr, &p, &why));
     TEST_ASSERT_NOT_NULL(p);
     TEST_ASSERT_NULL(why);
     TEST_ASSERT_EQUAL_UINT(360, pr.calls);
@@ -665,7 +753,9 @@ void test_colour_panel_progress(void) {
 
     /* A false on the last call cancels too. */
     pr.cancel_at = 360;
-    TEST_ASSERT_EQUAL_INT(EPI_ERR_CANCELLED, init_probed(&st, inks, n, sigma, el133_neutral, 14, &pr, &p, &why));
+    TEST_ASSERT_EQUAL_INT(
+        EPI_ERR_CANCELLED, init_probed(&st, inks, n, sigma, el133_neutral, 14, el133_field(), &pr, &p, &why)
+    );
     TEST_ASSERT_NULL(p);
     TEST_ASSERT_NULL(why);
     TEST_ASSERT_EQUAL_UINT(360, pr.calls);
@@ -687,12 +777,12 @@ void test_colour_panel_progress_rejected(void) {
         INK(3, 100, 100, 100),
         INK(4, 100, 100, 100)
     };
-    TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, init_probed(&st, identical, 5, 6.0f, NULL, 0, &pr, &p, &why));
+    TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, init_probed(&st, identical, 5, 6.0f, NULL, 0, NULL, &pr, &p, &why));
     TEST_ASSERT_NULL(p);
     TEST_ASSERT_EQUAL_STRING("inks do not span three dimensions", why);
     TEST_ASSERT_EQUAL_UINT(0, pr.calls);
 
-    TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, init_probed(&st, tinted_black, 5, 6.0f, NULL, 0, &pr, &p, &why));
+    TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, init_probed(&st, tinted_black, 5, 6.0f, NULL, 0, NULL, &pr, &p, &why));
     TEST_ASSERT_NULL(p);
     TEST_ASSERT_EQUAL_STRING(TINTED_BLACK_REASON, why);
     TEST_ASSERT_TRUE(pr.calls < 360);
@@ -704,7 +794,7 @@ void test_colour_panel_progress_rejected(void) {
 /* The codes of a flat image of one colour, all of which must be `want`. */
 static void assert_flat(const epi_panel_t* p, const epi_intent_t* intent, epi_rgb_t colour, uint8_t want) {
     enum { W = 12, H = 12 };
-    const epi_config_t c = {p, intent, W, H};
+    const epi_config_t c = {p, intent, W, H, false};
     size_t need = epi_converter_workspace_size(&c);
     TEST_ASSERT_NOT_EQUAL(0, need);
     void* ws = xmalloc(need);
@@ -744,7 +834,7 @@ void test_colour_panel_pure_black(void) {
 
     enum { W = 64, H = 40 };
     for (size_t k = 0; k < p->preset_count; k++) {
-        const epi_config_t c = {p, p->presets[k].intent, W, H};
+        const epi_config_t c = {p, p->presets[k].intent, W, H, false};
         size_t need = epi_converter_workspace_size(&c);
         TEST_ASSERT_NOT_EQUAL(0, need);
         void* ws = xmalloc(need);
@@ -839,7 +929,7 @@ void test_colour_panel_cube(void) {
 
 static void convert_small(const epi_panel_t* p) {
     enum { W = 64, H = 40 };
-    const epi_config_t c = {p, NULL, W, H};
+    const epi_config_t c = {p, NULL, W, H, false};
     size_t need = epi_converter_workspace_size(&c);
     TEST_ASSERT_NOT_EQUAL(0, need);
     void* ws = xmalloc(need);

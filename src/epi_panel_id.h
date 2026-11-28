@@ -22,9 +22,12 @@
  *   u8 ink count, then per ink: u8 code, u8 measured r, g, b
  *   u32 detail_sigma's binary32 bits
  *   u8 knot count, then per knot: u32 lstar, a, b binary32 bits (-0 as +0)
+ *   with a cast field only: i8 lstar0, a0, b0; u8 lstar_count, a_count, b_count;
+ *   then every offset as i16, in the order of epi_cast_field_t.offsets
  *
  * integers little-endian. Names and nominal colours are not part of it. At most
- * 16 inks and 16 knots (init's limits); knots may be NULL when knot_count is 0.
+ * 16 inks and 16 knots (init's limits); knots may be NULL when knot_count is 0,
+ * and field is NULL for none.
  */
 void epi_panel_id(
     uint8_t id[EPI_PANEL_ID_LEN],
@@ -35,7 +38,8 @@ void epi_panel_id(
     size_t ink_count,
     float detail_sigma,
     const epi_neutral_knot_t* knots,
-    size_t knot_count
+    size_t knot_count,
+    const epi_cast_field_t* field
 );
 
 #endif /* EPI_PANEL_ID_H */

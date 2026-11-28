@@ -16,9 +16,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The SHA-256 digest of the len bytes at data (data may be NULL when len is 0), in one piece. */
+static void sha256(const uint8_t* data, size_t len, uint8_t out[EPI_SHA256_LEN]) {
+    epi_sha256_ctx_t c;
+    epi_sha256_init(&c);
+    epi_sha256_update(&c, data, len);
+    epi_sha256_final(&c, out);
+}
+
 static void assert_digest(const char* want_hex, const uint8_t* data, size_t len) {
     uint8_t d[EPI_SHA256_LEN];
-    epi_sha256(data, len, d);
+    sha256(data, len, d);
     char got[2 * EPI_SHA256_LEN + 1];
     for (size_t i = 0; i < EPI_SHA256_LEN; i++) {
         snprintf(got + 2 * i, 3, "%02x", d[i]);
@@ -43,6 +51,34 @@ void test_sha256_vectors(void) {
     free(a);
 }
 
+/* A message fed in pieces of every size from 0 to 130 bytes, which cross the block boundary every way, digests as in
+ * one piece. */
+void test_sha256_pieces(void) {
+    enum { LEN = 1000 };
+    uint8_t* m = xmalloc(LEN);
+    uint32_t r = 12345;
+    for (size_t i = 0; i < LEN; i++) {
+        m[i] = (uint8_t)xorshift32(&r);
+    }
+    uint8_t want[EPI_SHA256_LEN], got[EPI_SHA256_LEN];
+    sha256(m, LEN, want);
+    for (size_t step = 0; step <= 130; step++) {
+        epi_sha256_ctx_t c;
+        epi_sha256_init(&c);
+        size_t done = 0;
+        for (size_t k = 0; done < LEN; k++) {
+            size_t n = (step + k) % 131;
+            n = n < LEN - done ? n : LEN - done;
+            epi_sha256_update(&c, m + done, n);
+            done += n;
+        }
+        epi_sha256_update(&c, NULL, 0);
+        epi_sha256_final(&c, got);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY(want, got, sizeof got);
+    }
+    free(m);
+}
+
 #define LV(code, v)                                                                                                    \
     {                                                                                                                  \
         (code), {(v), (v), (v)}, {                                                                                     \
@@ -54,6 +90,13 @@ static const epi_ink_t levels4[4] = {LV(0, 20), LV(1, 90), LV(2, 150), LV(3, 200
 
 static const epi_neutral_knot_t knots2[2] = {{40.0f, 1.0f, -2.0f}, {80.0f, 0.5f, -1.0f}};
 
+/* Offsets for fields of up to 3 x 3 x 3 nodes. */
+static const int16_t offsets27[54] = {
+    1,  -2,  3,  -4,  5,  -6,  7,  -8,  9,  -10, 11, -12, 13, -14, 15, -16, 17, -18,
+    19, -20, 21, -22, 23, -24, 25, -26, 27, -28, 29, -30, 31, -32, 33, -34, 35, -36,
+    37, -38, 39, -40, 41, -42, 43, -44, 45, -46, 47, -48, 49, -50, 51, -52, 53, -54,
+};
+
 /* The inputs of one ID, varied one at a time below. */
 typedef struct {
     uint8_t kind;
@@ -63,6 +106,7 @@ typedef struct {
     float sigma;
     epi_neutral_knot_t knots[2];
     size_t knot_count;
+    const epi_cast_field_t* field;
 } id_inputs_t;
 
 static id_inputs_t base_inputs(void) {
@@ -75,7 +119,9 @@ static id_inputs_t base_inputs(void) {
 }
 
 static void id_of(const id_inputs_t* in, uint8_t id[EPI_PANEL_ID_LEN]) {
-    epi_panel_id(id, in->kind, in->width, in->height, in->inks, in->ink_count, in->sigma, in->knots, in->knot_count);
+    epi_panel_id(
+        id, in->kind, in->width, in->height, in->inks, in->ink_count, in->sigma, in->knots, in->knot_count, in->field
+    );
 }
 
 static void assert_id(bool same, const id_inputs_t* in, const char* what) {
@@ -88,8 +134,15 @@ static void assert_id(bool same, const id_inputs_t* in, const char* what) {
 
 /* What the ID covers, and what it leaves out. */
 void test_panel_id_inputs(void) {
+    /* Without a field nothing is appended after the knots: the base inputs' ID, pinned. */
+    static const uint8_t base_id[EPI_PANEL_ID_LEN] = {
+        0x54, 0x71, 0xc8, 0x7d, 0xc0, 0x00, 0x5c, 0xdf, 0x49, 0x51, 0xa9, 0x17, 0xa7, 0x16, 0x50, 0xb4
+    };
+    uint8_t id[EPI_PANEL_ID_LEN];
     id_inputs_t in;
     in = base_inputs();
+    id_of(&in, id);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(base_id, id, sizeof id);
     assert_id(true, &in, "same inputs");
     in.kind = EPI_PANEL_GREY;
     assert_id(false, &in, "kind");
@@ -126,6 +179,30 @@ void test_panel_id_inputs(void) {
     in = base_inputs();
     in.knot_count = 1;
     assert_id(false, &in, "knot count");
+
+    /* A cast field, and each of its inputs. */
+    const epi_cast_field_t field = {30, -20, -50, 2, 2, 2, offsets27};
+    epi_cast_field_t f[8];
+    for (int i = 0; i < 8; i++) {
+        f[i] = field;
+    }
+    f[0].lstar0 = 31;
+    f[1].a0 = -21;
+    f[2].b0 = -49;
+    f[3].lstar_count = 3;
+    f[4].a_count = 3;
+    f[5].b_count = 3;
+    f[6].offsets = offsets27 + 1;
+    in = base_inputs();
+    in.field = &field;
+    assert_id(false, &in, "a field");
+    uint8_t with[EPI_PANEL_ID_LEN];
+    id_of(&in, with);
+    for (int i = 0; i < 8; i++) {
+        in.field = &f[i];
+        id_of(&in, id);
+        TEST_ASSERT_TRUE_MESSAGE((memcmp(with, id, sizeof id) == 0) == (i == 7), "a field input");
+    }
 
     in = base_inputs();
     in.inks[0].nominal = (epi_rgb_t){1, 2, 3};
@@ -169,7 +246,7 @@ void test_panel_id_init(void) {
 
     epi_grey_panel_config_t gc = {"A", 800, 480, levels4, 4, 6.0f};
     const epi_panel_t* p = grey(1, &gc);
-    epi_panel_id(want, EPI_PANEL_GREY, 800, 480, levels4, 4, 6.0f, NULL, 0);
+    epi_panel_id(want, EPI_PANEL_GREY, 800, 480, levels4, 4, 6.0f, NULL, 0, NULL);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(want, p->id, sizeof want);
     TEST_ASSERT_FALSE(memcmp(zero, p->id, sizeof zero) == 0);
 
@@ -181,12 +258,58 @@ void test_panel_id_init(void) {
 
     /* A colour panel from the EL133UF1's inks, without its size or knots. */
     const epi_panel_t* el = &epi_panel_el133uf1;
-    epi_colour_panel_config_t cc = {"C", 640, 480, el->inks, el->ink_count, el->detail_sigma, NULL, NULL, knots2, 2};
+    epi_colour_panel_config_t cc = {
+        "C", 640, 480, el->inks, el->ink_count, el->detail_sigma, NULL, NULL, knots2, 2, NULL
+    };
     const epi_panel_t* q = NULL;
     TEST_ASSERT_EQUAL_INT(EPI_OK, epi_colour_panel_init(&cc, st->bytes, sizeof st->bytes, &q, NULL));
-    epi_panel_id(want, EPI_PANEL_COLOUR, 640, 480, el->inks, el->ink_count, el->detail_sigma, knots2, 2);
+    epi_panel_id(want, EPI_PANEL_COLOUR, 640, 480, el->inks, el->ink_count, el->detail_sigma, knots2, 2, NULL);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(want, q->id, sizeof want);
     TEST_ASSERT_FALSE(memcmp(el->id, q->id, sizeof want) == 0);
     free(st);
     st = NULL;
+}
+
+/* The ID of a field far larger than a SHA-256 block is the hash of the
+ * serialisation (src/epi_panel_id.h), written out here two bytes at a time (test_sha256_pieces holds pieces to the
+ * one-shot digest). */
+void test_panel_id_large_field(void) {
+    const epi_colour_tables_t* t = epi_colour_tables(epi_panel_el133uf1.tables);
+    TEST_ASSERT_EQUAL_UINT8(1, t->has_cast_field);
+    const epi_cast_field_t field = t->cast_field;
+    const size_t n = 2 * (size_t)field.lstar_count * field.a_count * field.b_count;
+    const id_inputs_t in = base_inputs();
+    uint8_t head[80];
+    uint8_t* p = head;
+    memcpy(p, "epi-panel-id-v1", 15);
+    p += 15;
+    *p++ = 2;
+    *p++ = 640 & 255, *p++ = 640 >> 8, *p++ = 480 & 255, *p++ = 480 >> 8;
+    *p++ = 4;
+    for (int i = 0; i < 4; i++) {
+        *p++ = levels4[i].code;
+        *p++ = levels4[i].measured.r, *p++ = levels4[i].measured.g, *p++ = levels4[i].measured.b;
+    }
+    const float floats[7] = {5.0f, 40.0f, 1.0f, -2.0f, 80.0f, 0.5f, -1.0f};
+    for (int i = 0; i < 7; i++) {
+        const uint32_t u = f_bits(floats[i]);
+        *p++ = (uint8_t)u, *p++ = (uint8_t)(u >> 8), *p++ = (uint8_t)(u >> 16), *p++ = (uint8_t)(u >> 24);
+        if (i == 0) {
+            *p++ = 2; /* knot count, after sigma */
+        }
+    }
+    *p++ = (uint8_t)field.lstar0, *p++ = (uint8_t)field.a0, *p++ = (uint8_t)field.b0;
+    *p++ = field.lstar_count, *p++ = field.a_count, *p++ = field.b_count;
+    epi_sha256_ctx_t c;
+    epi_sha256_init(&c);
+    epi_sha256_update(&c, head, (size_t)(p - head));
+    for (size_t i = 0; i < n; i++) {
+        const uint16_t u = (uint16_t)field.offsets[i];
+        const uint8_t le[2] = {(uint8_t)u, (uint8_t)(u >> 8)};
+        epi_sha256_update(&c, le, 2);
+    }
+    uint8_t digest[EPI_SHA256_LEN], id[EPI_PANEL_ID_LEN];
+    epi_sha256_final(&c, digest);
+    epi_panel_id(id, in.kind, in.width, in.height, in.inks, in.ink_count, in.sigma, in.knots, in.knot_count, &field);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(digest, id, sizeof id);
 }

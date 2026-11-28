@@ -20,7 +20,7 @@ if(ESP_PLATFORM)
 endif()
 
 project(epaper_image
-    VERSION 0.6.0
+    VERSION 0.7.0
     DESCRIPTION "Image conversion for e-paper panels"
     HOMEPAGE_URL "https://github.com/cleishm/epaper-image"
     LANGUAGES C

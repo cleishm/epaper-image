@@ -28,7 +28,7 @@ extern "C" {
 /** @brief Library major version. */
 #define EPI_VERSION_MAJOR 0
 /** @brief Library minor version. */
-#define EPI_VERSION_MINOR 6
+#define EPI_VERSION_MINOR 7
 /** @brief Library patch version. */
 #define EPI_VERSION_PATCH 0
 
@@ -37,7 +37,7 @@ extern "C" {
  *        macros, which give the version of the header compiled against.
  *
  * @return `EPI_VERSION_MAJOR << 16 | EPI_VERSION_MINOR << 8 | EPI_VERSION_PATCH`
- *         as the library was built, e.g. 0x000600 for 0.6.0.
+ *         as the library was built, e.g. 0x000700 for 0.7.0.
  */
 uint32_t epi_version(void);
 
@@ -144,11 +144,11 @@ typedef struct epi_panel {
     const epi_panel_tables_t* tables;
     /**
      * Identifies the calibration inputs that can change the bits sent to the
-     * panel: the kind, the size, each ink's code and measured colour, sigma and
-     * the neutral-cast knots. Grey calibrations are told apart by their
-     * measured levels and codes, so two waveforms' calibrations of one glass
-     * share an ID only when those match. All zeros means unknown, e.g. a
-     * hand-built panel.
+     * panel: the kind, the size, each ink's code and measured colour, sigma,
+     * the neutral-cast knots and the cast field. Grey calibrations are told
+     * apart by their measured levels and codes, so two waveforms' calibrations
+     * of one glass share an ID only when those match. All zeros means unknown,
+     * e.g. a hand-built panel.
      *
      * It does not cover the rendering algorithm, so pair it with epi_version()
      * to tell whether a stored frame is current, nor the mapping from preset
@@ -293,6 +293,34 @@ typedef struct {
 } epi_neutral_knot_t;
 
 /**
+ * @brief A colour panel's cast field.
+ *
+ * An offset over the intended colour that corrects the colour shift of dithered
+ * ink mixes away from the grey axis. It is a grid of a* and b* offsets over
+ * ink-relative CIELAB, interpolated trilinearly. A node is looked up by the
+ * intended colour in the hull with its chroma reduced by 2, so the grey axis is
+ * untouched: colours of chroma 2 or less take only the neutral-cast correction.
+ * Elsewhere the field's offset adds to the neutral-cast offset at the colour's
+ * L*, taken in full rather than fading with chroma. Beyond the grid the nearest
+ * edge's offsets apply. The offsets should be zero where a* and b* are zero, or
+ * colours step where their chroma passes 2.
+ *
+ * The nodes are 5 CIELAB units apart on every axis, the first at (@c lstar0,
+ * @c a0, @c b0).
+ */
+typedef struct {
+    int8_t lstar0, a0, b0; /**< The first node, whole CIELAB units; @c lstar0 in [0, 95]. */
+    /** Nodes along L*, a* and b*, 2..32 each. */
+    uint8_t lstar_count, a_count, b_count;
+    /**
+     * @c lstar_count · @c a_count · @c b_count (a*, b*) pairs, in units of 1/256,
+     * each in [−7680, 7680] (±30); L* outermost, then a*, then b*. Not copied, so
+     * it must outlive the panel.
+     */
+    const int16_t* offsets;
+} epi_cast_field_t;
+
+/**
  * @brief A colour panel described by its measured inks (see
  *        epi_colour_panel_init()).
  */
@@ -324,13 +352,19 @@ typedef struct {
     const epi_neutral_knot_t* neutral;
     /** 0..16. */
     size_t neutral_count;
+    /**
+     * Optional cast field (see #epi_cast_field_t), or NULL for none. The panel
+     * keeps a pointer to its offsets, which must outlive the panel; the rest is
+     * copied.
+     */
+    const epi_cast_field_t* cast_field;
 } epi_colour_panel_config_t;
 
 /**
  * @brief Storage bytes epi_colour_panel_init() needs for @p cfg, or 0 if the
  *        structure of @p cfg is invalid.
  *
- * Checks the pointers, sizes, ink count, sigma and neutral knots. The inks are validated by
+ * Checks the pointers, sizes, ink count, sigma, neutral knots and cast field. The inks are validated by
  * epi_colour_panel_init(), because that check is its slow part, so a non-zero
  * size does not mean the inks are accepted. Includes alignment slack, so any
  * storage pointer may be passed.
@@ -344,8 +378,8 @@ size_t epi_colour_panel_size(const epi_colour_panel_config_t* cfg);
  * adaptation and OKLab matrices, the cusp table, the inks in linear sRGB and
  * OKLab, the neutral-cast table and the Q15 Gaussian detail kernel) and a copy
  * of the inks; it must
- * outlive the panel and every converter using it, and needs no particular
- * alignment or contents. Its contents are unspecified after an error.
+ * outlive the panel and every converter using it, as must a cast field's
+ * offsets, and needs no particular alignment or contents. Its contents are unspecified after an error.
  * @c cfg->inks may point into the storage, to re-init from a panel's own inks.
  * Nothing is allocated. Init uses only deterministic arithmetic and no libm, so
  * the same config gives the same panel on every target.
@@ -377,7 +411,9 @@ size_t epi_colour_panel_size(const epi_colour_panel_config_t* cfg);
  *         5..16, sigma outside (0, 10.5], more than 16 neutral knots, a NULL
  *         @c neutral with a non-zero count or the reverse, a knot outside the
  *         ranges of #epi_neutral_knot_t (NaN included) or knots whose L* do not
- *         strictly ascend, or inks that can't make a panel: inks
+ *         strictly ascend, a cast field with a count outside 2..32, @c lstar0
+ *         outside [0, 95], NULL offsets or an offset outside [−7680, 7680],
+ *         or inks that can't make a panel: inks
  *         not spanning three dimensions; a white ink (the largest measured Y)
  *         whose nominal Y is below another ink's; a black ink (the smallest
  *         measured Y) whose nominal Y is above another ink's; a white ink with
@@ -410,6 +446,11 @@ typedef struct {
     const epi_intent_t* intent;
     /** Image size in pixels (rows are pushed top to bottom). */
     uint16_t width, height;
+    /** Skip the correction for how the panel tints mixed colours (greys are
+     *  always corrected). Conversion is faster; colours keep the panel's tint,
+     *  which on the EL133UF1 is a slight yellowing. No effect on a panel
+     *  without such a correction. */
+    bool skip_colour_correction;
 } epi_config_t;
 
 /** @brief Converter state (opaque; lives in the caller's workspace). */
