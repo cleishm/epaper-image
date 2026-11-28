@@ -549,8 +549,9 @@ static void neutral_table(const epi_neutral_knot_t* knots, size_t n, epi_colour_
 }
 
 /*
- * Derives the colour tables of n inks (at most 16) from their measured colours, and
- * the neutral-cast table from knot_count knots (valid_config's rules). *t
+ * Derives the colour tables of n inks (at most 16) from their measured colours,
+ * the neutral-cast table from knot_count knots and the cast field from field, if
+ * not NULL (valid_config's rules). *t
  * must be zeroed; everything but the detail kernel is written. Returns EPI_OK;
  * EPI_ERR_INVALID_ARG if the inks can't make a panel, with a short static reason in
  * *why; or EPI_ERR_CANCELLED if progress (optional) returned false. *t is unspecified
@@ -561,12 +562,17 @@ static epi_err_t epi_colour_tables_derive(
     size_t n,
     const epi_neutral_knot_t* knots,
     size_t knot_count,
+    const epi_cast_field_t* field,
     epi_colour_tables_t* t,
     const char** why,
     epi_progress_fn_t progress,
     void* progress_ctx
 ) {
     neutral_table(knots, knot_count, t);
+    if (field != NULL) {
+        t->has_cast_field = 1;
+        t->cast_field = *field;
+    }
     hull_t h;
     size_t iw, ib;
     double w[3], b[3];
@@ -674,6 +680,19 @@ static const char* valid_config(const epi_colour_panel_config_t* cfg) {
             return "neutral knot L* not strictly ascending";
         }
     }
+    const epi_cast_field_t* f = cfg->cast_field;
+    if (f != NULL) {
+        const char* shape = epi_cast_field_shape_why(f);
+        if (shape != NULL) {
+            return shape;
+        }
+        const size_t n = 2 * (size_t)f->lstar_count * f->a_count * f->b_count;
+        for (size_t i = 0; i < n; i++) {
+            if (f->offsets[i] < -30 * 256 || f->offsets[i] > 30 * 256) {
+                return "cast field offset outside [-30, 30]";
+            }
+        }
+    }
     return NULL;
 }
 
@@ -719,7 +738,7 @@ epi_err_t epi_colour_panel_init(
     epi_colour_tables_t* t = &s->tables;
     const char* why;
     const epi_err_t err = epi_colour_tables_derive(
-        s->inks, n, cfg->neutral, cfg->neutral_count, t, &why, cfg->progress, cfg->progress_ctx
+        s->inks, n, cfg->neutral, cfg->neutral_count, cfg->cast_field, t, &why, cfg->progress, cfg->progress_ctx
     );
     if (err != EPI_OK) {
         if (err == EPI_ERR_INVALID_ARG && reason != NULL) {
@@ -740,7 +759,16 @@ epi_err_t epi_colour_panel_init(
     p->preset_count = EPI_COLOUR_PRESET_COUNT;
     p->tables = &t->base;
     epi_panel_id(
-        p->id, EPI_PANEL_COLOUR, p->width, p->height, s->inks, n, p->detail_sigma, cfg->neutral, cfg->neutral_count
+        p->id,
+        EPI_PANEL_COLOUR,
+        p->width,
+        p->height,
+        s->inks,
+        n,
+        p->detail_sigma,
+        cfg->neutral,
+        cfg->neutral_count,
+        cfg->cast_field
     );
     *out = p;
     return EPI_OK;

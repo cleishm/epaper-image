@@ -221,9 +221,9 @@ static inline int lift_colour(const epi_intent_ctx_t* ctx, int32_t lsrc_q8, int3
 
 /* ---- neutral cast ------------------------------------------------------- */
 
-/* (a, b) += share·n(L*), n the panel's offsets at integer L* (Q8) interpolated linearly; L* is unchanged. */
-static inline void neutral_cast(const epi_colour_tables_t* t, int32_t share, int32_t lab[3]) {
-    int32_t l = clamp_i32(lab[0], 0, 100 * 256);
+/* n(L*), the panel's a*, b* offsets at integer L* (Q8) interpolated linearly. */
+static inline void neutral_offset(const epi_colour_tables_t* t, int32_t l_q8, int32_t n[2]) {
+    int32_t l = clamp_i32(l_q8, 0, 100 * 256);
     int32_t i = l >> 8;
     int32_t fr = l & 255;
     if (i >= EPI_NEUTRAL_LEN - 1) {
@@ -232,10 +232,22 @@ static inline void neutral_cast(const epi_colour_tables_t* t, int32_t share, int
     }
     const int16_t* n0 = t->neutral_q8[i];
     const int16_t* n1 = t->neutral_q8[i + 1];
-    int32_t da = n0[0] + (int32_t)epi_round_shift((int64_t)(n1[0] - n0[0]) * fr, 8);
-    int32_t db = n0[1] + (int32_t)epi_round_shift((int64_t)(n1[1] - n0[1]) * fr, 8);
-    lab[1] += epi_mul_q16(share, da);
-    lab[2] += epi_mul_q16(share, db);
+    n[0] = n0[0] + (int32_t)epi_round_shift((int64_t)(n1[0] - n0[0]) * fr, 8);
+    n[1] = n0[1] + (int32_t)epi_round_shift((int64_t)(n1[1] - n0[1]) * fr, 8);
+}
+
+/* (a, b) += w·n(L*), w the colour's low-chroma share; L* is unchanged. */
+static inline void neutral_cast(const epi_colour_tables_t* t, int32_t lab[3]) {
+    if (!t->has_neutral) {
+        return;
+    }
+    int32_t w = low_chroma_share(lab);
+    if (w != 0) {
+        int32_t n[2];
+        neutral_offset(t, lab[0], n);
+        lab[1] += epi_mul_q16(w, n[0]);
+        lab[2] += epi_mul_q16(w, n[1]);
+    }
 }
 
 /* ---- S5 ----------------------------------------------------------------- */
@@ -297,8 +309,9 @@ static inline int lab_eq(const int32_t p[3], const int32_t q[3]) {
     return p[0] == q[0] && p[1] == q[1] && p[2] == q[2];
 }
 
-/* Cusp move of an out-of-hull CIELAB (Q8) to xyz (Q16). */
-static void cusp_move(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], unsigned* hint) {
+/* Cusp move of an out-of-hull CIELAB (Q8): moved, the in-hull CIELAB it lands on (Q8), and xyz, its XYZ (Q16). */
+static void
+cusp_move(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], int32_t moved[3], unsigned* hint) {
     const int64_t lmin = (int64_t)t->lstar_min << 8, lmax = (int64_t)t->lstar_max << 8;
     const int64_t span = lmax - lmin;
     int32_t a = lab[1], b = lab[2];
@@ -312,6 +325,7 @@ static void cusp_move(const epi_colour_tables_t* t, const int32_t lab[3], int32_
     if (lq != lab[0]) {
         lab_to_xyz(t, p_hi, xyz);
         if (hull_inside(t, xyz, hint)) {
+            copy3(moved, p_hi);
             return;
         }
     }
@@ -376,6 +390,139 @@ static void cusp_move(const epi_colour_tables_t* t, const int32_t lab[3], int32_
         cusp_lab(0, (int32_t)l0, (int32_t)l, a, b, p_lo);
         lab_to_xyz(t, p_lo, xyz);
     }
+    copy3(moved, p_lo);
+}
+
+/* S5: xyz (Q16) of lab (Q8), cusp-moved when outside the hull, and m the CIELAB
+ * it is the XYZ of (lab itself when inside). Returns whether lab was outside. */
+static inline int
+gamut_map(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], int32_t m[3], unsigned* hint) {
+    lab_to_xyz(t, lab, xyz);
+    if (hull_inside(t, xyz, hint)) {
+        copy3(m, lab);
+        return 0;
+    }
+    cusp_move(t, lab, xyz, m, hint);
+    return 1;
+}
+
+/* ---- cast field --------------------------------------------------------- */
+
+/* C* (Q8) up to which the intended colour is on the grey axis, and the chroma the field's lookup takes off. */
+#define CAST_DEAD_Q8 (2 * 256)
+/* |M − P| (Q8) at which the field has faded out for a P outside the hull. */
+#define CAST_SOFT_Q8 (4 * 256)
+/* Node spacing on every axis, Q8. */
+#define CAST_STEP_Q8 (5 * 256)
+
+/* v·(c − CAST_DEAD_Q8)/c rounded half away from zero, for c ≥ CAST_DEAD_Q8: v − t, t = v·CAST_DEAD_Q8/c rounded
+ * half towards zero, since v − t has v's sign. In 32 bits for |v|, c < 2^21 (a colour's a*, b* and C* as bounded in
+ * EPI_CUSP_MARGIN_Q8's derivation). */
+static inline int32_t reduce_chroma(int32_t v, int32_t c) {
+    const uint32_t uc = (uint32_t)c;
+    const uint32_t t = (2 * CAST_DEAD_Q8 * epi_abs32(v) + uc - 1) / (2 * uc);
+    return v < 0 ? v + (int32_t)t : v - (int32_t)t;
+}
+
+/* The cell of v (Q8) on an axis whose count nodes start at o (whole units), and in *fr its Q16 fraction; beyond the
+ * grid, the edge node. */
+static inline int32_t cast_cell(int32_t v_q8, int32_t o, int32_t count, int32_t* fr) {
+    const int32_t pos = v_q8 - o * 256;
+    const int32_t cell = clamp_i32(pos / CAST_STEP_Q8, 0, count - 2);
+    *fr = div_round_i32(clamp_i32(pos - cell * CAST_STEP_Q8, 0, CAST_STEP_Q8) * EPI_Q16_ONE, CAST_STEP_Q8);
+    return cell;
+}
+
+static inline int32_t lerp_q16(int32_t v0, int32_t v1, int32_t fr) {
+    return v0 + epi_mul_q16(fr, v1 - v0);
+}
+
+/* g, the field's (a*, b*) offset (Q8) at q, a colour of C* above CAST_DEAD_Q8, with its chroma reduced by
+ * CAST_DEAD_Q8: trilinear, along b*, then a*, then L*. */
+static void cast_offset(const epi_cast_field_t* f, const int32_t q[3], int32_t g[2]) {
+    const int32_t cq = epi_hypot_q(q[1], q[2]);
+    const int32_t na = f->a_count, nb = f->b_count;
+    int32_t fl, fa, fb;
+    const int32_t il = cast_cell(q[0], f->lstar0, f->lstar_count, &fl);
+    const int32_t ia = cast_cell(reduce_chroma(q[1], cq), f->a0, na, &fa);
+    const int32_t ib = cast_cell(reduce_chroma(q[2], cq), f->b0, nb, &fb);
+    int32_t v[2][2][2]; /* [L*][a*][component] */
+    for (int dl = 0; dl < 2; dl++) {
+        for (int da = 0; da < 2; da++) {
+            const int16_t* n = f->offsets + 2 * (((il + dl) * na + ia + da) * nb + ib);
+            v[dl][da][0] = lerp_q16(n[0], n[2], fb);
+            v[dl][da][1] = lerp_q16(n[1], n[3], fb);
+        }
+    }
+    for (int c = 0; c < 2; c++) {
+        g[c] = lerp_q16(lerp_q16(v[0][0][c], v[0][1][c], fa), lerp_q16(v[1][0][c], v[1][1][c], fa), fl);
+    }
+}
+
+/*
+ * The neutral cast and S5 of a panel with a cast field, from S4's colour c0. q is c0 in the hull (cusp-moved if
+ * outside). Near the grey axis the result is the panel's without the field. Elsewhere it is P = q + n(L*q) + g(q), the
+ * neutral offset taken in full; a P outside the hull, whose cusp move M lands |M − P| away, blends from P back to the
+ * target without the field, p, by 1 − ss(|M − P|, 0, CAST_SOFT_Q8). Writes xyz and, in lab, the CIELAB of the final
+ * gamut map; returns whether that was outside the hull.
+ */
+static int
+cast_field(const epi_colour_tables_t* t, const int32_t c0[3], int32_t lab[3], int32_t xyz[3], unsigned* hint) {
+    int32_t q[3], xq[3], m[3], pl[3];
+    const int q_moved = gamut_map(t, c0, xq, q, hint);
+    const uint64_t ua = epi_abs32(q[1]), ub = epi_abs32(q[2]);
+    const int grey = ua * ua + ub * ub <= (uint64_t)CAST_DEAD_Q8 * CAST_DEAD_Q8;
+    if (!grey) {
+        int32_t g[2], n[2] = {0, 0};
+        cast_offset(&t->cast_field, q, g);
+        if (t->has_neutral) {
+            neutral_offset(t, q[0], n);
+        }
+        pl[0] = q[0];
+        pl[1] = q[1] + n[0] + g[0];
+        pl[2] = q[2] + n[1] + g[1];
+        lab_to_xyz(t, pl, xyz);
+        if (hull_inside(t, xyz, hint)) {
+            copy3(lab, pl);
+            return 0;
+        }
+    }
+
+    /* p, the target without the field: q's when the neutral cast leaves c0. */
+    int32_t p_lab[3], p_xyz[3];
+    int p_moved = q_moved;
+    copy3(lab, c0);
+    neutral_cast(t, lab);
+    if (lab_eq(lab, c0)) {
+        copy3(p_lab, q);
+        copy3(p_xyz, xq);
+    } else {
+        p_moved = gamut_map(t, lab, p_xyz, p_lab, hint);
+    }
+    if (grey) {
+        copy3(xyz, p_xyz);
+        return p_moved;
+    }
+    int32_t xm[3];
+    cusp_move(t, pl, xm, m, hint);
+    const int32_t e[3] = {m[0] - pl[0], m[1] - pl[1], m[2] - pl[2]};
+    const uint64_t d2 = (uint64_t)epi_dot3(e, e);
+    const int32_t v = EPI_Q16_ONE - epi_smoothstep_q16((int32_t)epi_isqrt64_round(d2), 0, CAST_SOFT_Q8);
+    int32_t tl[3];
+    for (int i = 0; i < 3; i++) {
+        tl[i] = lerp_q16(p_lab[i], pl[i], v);
+    }
+    if (lab_eq(tl, p_lab)) { /* v = 0 among others */
+        copy3(xyz, p_xyz);
+        return p_moved;
+    }
+    if (lab_eq(tl, pl)) {
+        copy3(lab, pl);
+        copy3(xyz, xm);
+        return 1;
+    }
+    copy3(lab, tl);
+    return gamut_map(t, tl, xyz, m, hint);
 }
 
 /* ---- init (double; + − × ÷ and epi_cbrt_d only) ------------------------- */
@@ -611,24 +758,19 @@ static inline void intent_pixel(
         copy3(st->lab_colour, lab);
     }
 
-    /* Neutral cast */
-    if (t->has_neutral) {
-        int32_t w = low_chroma_share(lab);
-        if (w != 0) {
-            neutral_cast(t, w, lab);
-        }
+    /* Neutral cast and S5 */
+    int moved;
+    if (t->has_cast_field && !ctx->skip_cast_field) {
+        int32_t c0[3];
+        copy3(c0, lab);
+        moved = cast_field(t, c0, lab, xyz, hint);
+    } else {
+        int32_t m[3];
+        neutral_cast(t, lab);
+        moved = gamut_map(t, lab, xyz, m, hint);
     }
     if (st != NULL) {
         copy3(st->lab_neutral, lab);
-    }
-
-    /* S5 */
-    lab_to_xyz(t, lab, xyz);
-    int moved = !hull_inside(t, xyz, hint);
-    if (moved) {
-        cusp_move(t, lab, xyz, hint);
-    }
-    if (st != NULL) {
         st->moved = (uint8_t)moved;
         copy3(st->xyz, xyz);
     }

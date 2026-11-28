@@ -3,6 +3,36 @@
 All notable changes to **epaper-image** are documented in this file. The project
 follows [semantic versioning](https://semver.org/).
 
+## v0.7.0
+
+Adds the cast field, a per-panel correction of the colour shift that dithered
+ink mixes show away from the grey axis, and gives the EL133UF1 a measured one.
+
+**Panel output:** EL133UF1 colours change: mixed colours lose a yellow cast, most
+visibly blues, greens, skies and skin. Greys and the most saturated reds and
+magentas are unchanged. Panels without a cast field are unchanged.
+
+### Added
+
+- `epi_cast_field_t` and `epi_colour_panel_config_t.cast_field`: an optional
+  grid of a\*, b\* offsets over the intended colour, 5 CIELAB units between
+  nodes. The panel keeps a pointer to the offsets, so they must outlive it. A
+  config that leaves the member NULL builds the panel it did before.
+- `epi_config_t.skip_colour_correction` converts without the panel's cast field.
+  On the EL133UF1 that gives v0.6.0's output and speed.
+
+Both new members are zero for "as before", so code that zero-initialises
+`epi_colour_panel_config_t` and `epi_config_t` needs no change. Code that fills
+either struct member by member without zeroing it must set the new member.
+
+### Changed
+
+- The EL133UF1's `id` changes, since the ID covers the cast field. A panel
+  without a field keeps its ID.
+- The built-in EL133UF1 takes 22.5 KB more flash for its field.
+- EL133UF1 conversions take longer: on an ESP32-S3 1.2 to 1.3 times as long for
+  most photographs, and up to 1.76 times for very saturated ones.
+
 ## v0.6.0
 
 Adds a runtime version call and a calibration ID on every panel, so a stored

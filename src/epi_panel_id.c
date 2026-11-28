@@ -54,7 +54,8 @@ void epi_panel_id(
     size_t ink_count,
     float detail_sigma,
     const epi_neutral_knot_t* knots,
-    size_t knot_count
+    size_t knot_count,
+    const epi_cast_field_t* field
 ) {
     uint8_t buf[ID_MAX_LEN];
     uint8_t* p = buf;
@@ -77,7 +78,27 @@ void epi_panel_id(
         p = put_knot_value(p, knots[i].a);
         p = put_knot_value(p, knots[i].b);
     }
+    epi_sha256_ctx_t c;
+    epi_sha256_init(&c);
+    epi_sha256_update(&c, buf, (size_t)(p - buf));
+    if (field != NULL) {
+        const uint8_t head[6] = {
+            (uint8_t)field->lstar0,
+            (uint8_t)field->a0,
+            (uint8_t)field->b0,
+            field->lstar_count,
+            field->a_count,
+            field->b_count
+        };
+        epi_sha256_update(&c, head, sizeof head);
+        const size_t n = 2 * (size_t)field->lstar_count * field->a_count * field->b_count;
+        for (size_t i = 0; i < n; i++) {
+            uint8_t le[2];
+            put_u16(le, (uint16_t)field->offsets[i]);
+            epi_sha256_update(&c, le, sizeof le);
+        }
+    }
     uint8_t digest[EPI_SHA256_LEN];
-    epi_sha256(buf, (size_t)(p - buf), digest);
+    epi_sha256_final(&c, digest);
     memcpy(id, digest, EPI_PANEL_ID_LEN);
 }

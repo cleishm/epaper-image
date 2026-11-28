@@ -55,7 +55,8 @@ struct epi_converter {
  * selects the struct, so a relabelled table cannot be told from a real one.
  * Grey: 2..16 levels, level_y non-negative, strictly increasing and ending at
  * exactly 65536, and thresholds between consecutive levels.
- * Colour: the hull's face count, the neutral interval, and white above black.
+ * Colour: the hull's face count, the neutral interval, white above black, and
+ * a cast field's grid and offsets pointer, if it has one.
  * Both: a midtone curve with a monotone knee (Fritsch-Carlson). */
 static bool tables_valid(const epi_panel_tables_t* base) {
     int32_t lmin;
@@ -76,6 +77,9 @@ static bool tables_valid(const epi_panel_tables_t* base) {
         const epi_colour_tables_t* t = epi_colour_tables(base);
         if (t->hull_face_count > EPI_MAX_HULL_FACES || t->lstar_min < 0 || t->lstar_min >= t->lstar_max ||
             t->lstar_max > 100 * 256 || t->black_xyz[1] < 0 || t->black_xyz[1] >= t->white_xyz[1]) {
+            return false;
+        }
+        if (t->has_cast_field && epi_cast_field_shape_why(&t->cast_field) != NULL) {
             return false;
         }
         for (int i = 0; i < 3; i++) {
@@ -161,6 +165,7 @@ epi_err_t epi_converter_init(const epi_config_t* cfg, void* workspace, size_t si
     if (e != EPI_OK) {
         return e;
     }
+    c->intent.skip_cast_field = cfg->skip_colour_correction;
 
     mem += l.conv;
     void* err_mem = mem;

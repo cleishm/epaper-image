@@ -44,9 +44,9 @@ typedef struct {
     int32_t target[3];
 } pixel_t;
 
-static pixel_t run_pixel(const epi_intent_t* in, epi_rgb_t rgb) {
+static pixel_t run_pixel_on(const epi_panel_tables_t* tb, const epi_intent_t* in, epi_rgb_t rgb) {
     epi_intent_ctx_t ctx;
-    TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx, tables(), in));
+    TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx, tb, in));
     pixel_t p;
     int16_t ls;
     epi_intent_lstar_row(&rgb, &ls, 1);
@@ -57,6 +57,20 @@ static pixel_t run_pixel(const epi_intent_t* in, epi_rgb_t rgb) {
     epi_intent_row(&ctx, &rgb, &ls, row_target, 1);
     TEST_ASSERT_EQUAL_INT32_ARRAY(p.target, row_target[0], 3);
     return p;
+}
+
+static pixel_t run_pixel(const epi_intent_t* in, epi_rgb_t rgb) {
+    return run_pixel_on(tables(), in, rgb);
+}
+
+/* The EL133UF1's tables without the cast field, and without the neutral cast too unless neutral. */
+static epi_colour_tables_t* cleared(int neutral) {
+    epi_colour_tables_t* t = xmalloc(sizeof *t);
+    *t = *colour_tables();
+    TEST_ASSERT_EQUAL_UINT8(1, t->has_cast_field);
+    t->has_cast_field = 0;
+    t->has_neutral = (uint8_t)(neutral && t->has_neutral);
+    return t;
 }
 
 void test_intent_init_validation(void) {
@@ -162,18 +176,22 @@ void test_intent_mid_grey(void) {
 }
 
 /* Saturated sources far outside the hull end exactly inside it, at
- * reduced chroma and with their hue roughly kept. */
+ * reduced chroma and with their hue roughly kept; with the cast field too, whose
+ * colour may need no move. */
 void test_intent_saturated_ends_inside(void) {
     const epi_rgb_t cols[] = {
         {0, 0, 255}, {255, 0, 0}, {0, 255, 0}, {255, 0, 255}, {0, 255, 255}, {255, 255, 0}, {40, 0, 90}
     };
+    epi_colour_tables_t* nofield = cleared(1);
     for (size_t i = 0; i < epi_panel_el133uf1.preset_count; i++) {
         for (size_t j = 0; j < sizeof cols / sizeof cols[0]; j++) {
-            pixel_t p = run_pixel(preset(i), cols[j]);
+            pixel_t p = run_pixel_on(&nofield->base, preset(i), cols[j]);
             TEST_ASSERT_EQUAL_UINT8(1, p.st.moved);
             TEST_ASSERT_TRUE(hull_inside(p.st.xyz));
+            TEST_ASSERT_TRUE(hull_inside(run_pixel(preset(i), cols[j]).st.xyz));
         }
     }
+    free(nofield);
     /* Vibrance only changes chroma, so a neutral is unaffected and a
      * saturated colour gains chroma before the move. */
     epi_intent_t viv = *preset(0);
@@ -383,17 +401,16 @@ static void neutral_offset(const epi_colour_tables_t* t, int32_t l, int32_t out[
 /* Neutral cast: a grey takes the panel's offset at its final L* in full; a saturated colour takes none; L* and S4's
  * own output are unchanged. */
 void test_intent_neutral_cast(void) {
-    const epi_colour_tables_t* t = colour_tables();
+    epi_colour_tables_t* t = cleared(1);
     TEST_ASSERT_EQUAL_UINT8(1, t->has_neutral);
-    epi_colour_tables_t off = *t;
-    off.has_neutral = 0;
-    epi_intent_ctx_t ctx_off;
-    TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx_off, &off.base, preset(0)));
+    epi_colour_tables_t* off = cleared(0);
+    epi_intent_ctx_t* ctx_off = xmalloc(sizeof *ctx_off);
+    TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(ctx_off, &off->base, preset(0)));
 
     int32_t most_b = 0;
     for (int v = 0; v < 256; v += 5) {
         const epi_rgb_t grey = {(uint8_t)v, (uint8_t)v, (uint8_t)v};
-        pixel_t p = run_pixel(preset(0), grey);
+        pixel_t p = run_pixel_on(&t->base, preset(0), grey);
         TEST_ASSERT_EQUAL_INT32_ARRAY(p.st.lab_tone, p.st.lab_colour, 3);
         TEST_ASSERT_TRUE(epi_hypot_q(p.st.lab_colour[1], p.st.lab_colour[2]) <= 12 * 256); /* full share */
         int32_t n[2];
@@ -408,7 +425,7 @@ void test_intent_neutral_cast(void) {
         int32_t target_off[3];
         epi_intent_stages_t st_off;
         epi_intent_lstar_row(&grey, &ls, 1);
-        epi_intent_pixel_stages(&ctx_off, &grey, ls, target_off, &st_off);
+        epi_intent_pixel_stages(ctx_off, &grey, ls, target_off, &st_off);
         TEST_ASSERT_EQUAL_INT32_ARRAY(p.st.lab_colour, st_off.lab_colour, 3);
         TEST_ASSERT_EQUAL_INT32_ARRAY(st_off.lab_colour, st_off.lab_neutral, 3);
         if (n[0] == 0 && n[1] == 0) {
@@ -424,11 +441,117 @@ void test_intent_neutral_cast(void) {
     const epi_rgb_t saturated[] = {{170, 30, 30}, {30, 60, 170}, {40, 140, 60}, {230, 200, 40}};
     for (size_t i = 0; i < sizeof saturated / sizeof saturated[0]; i++) {
         for (size_t k = 0; k < epi_panel_el133uf1.preset_count; k++) {
-            pixel_t p = run_pixel(preset(k), saturated[i]);
+            pixel_t p = run_pixel_on(&t->base, preset(k), saturated[i]);
             TEST_ASSERT_TRUE(epi_hypot_q(p.st.lab_colour[1], p.st.lab_colour[2]) >= 32 * 256);
             TEST_ASSERT_EQUAL_INT32_ARRAY(p.st.lab_colour, p.st.lab_neutral, 3);
         }
     }
+    free(ctx_off);
+    free(off);
+    free(t);
+}
+
+/* x / d rounded half away from zero, d > 0. */
+static int64_t div_round(int64_t x, int64_t d) {
+    return x >= 0 ? (x + d / 2) / d : -((-x + d / 2) / d);
+}
+
+/* The panel's cast field at q, written out from epi_cast_field_t: the node grid by floor division, clamped to its
+ * edge; a* and b* reduced by C* 2 first. */
+static void field_offset(const epi_colour_tables_t* t, const int32_t q[3], int32_t g[2]) {
+    const int64_t c = epi_hypot_q(q[1], q[2]);
+    const int64_t v[3] = {q[0], div_round(q[1] * (c - 512), c), div_round(q[2] * (c - 512), c)};
+    const epi_cast_field_t* f = &t->cast_field;
+    const int32_t origin[3] = {f->lstar0, f->a0, f->b0};
+    const int32_t count[3] = {f->lstar_count, f->a_count, f->b_count};
+    int32_t cell[3], fr[3];
+    for (int k = 0; k < 3; k++) {
+        int64_t pos = v[k] - origin[k] * 256;
+        pos = pos < 0 ? 0 : (pos > (count[k] - 1) * 1280 ? (count[k] - 1) * 1280 : pos);
+        cell[k] = (int32_t)(pos / 1280 < count[k] - 1 ? pos / 1280 : count[k] - 2);
+        fr[k] = (int32_t)div_round((pos - cell[k] * 1280) * 65536, 1280);
+    }
+    for (int c2 = 0; c2 < 2; c2++) {
+        int32_t at[2][2];
+        for (int dl = 0; dl < 2; dl++) {
+            for (int da = 0; da < 2; da++) {
+                const size_t i =
+                    (((size_t)(cell[0] + dl) * count[1] + (size_t)(cell[1] + da)) * count[2] + cell[2]) * 2;
+                const int32_t lo = f->offsets[i + c2], hi = f->offsets[i + 2 + c2];
+                at[dl][da] = lo + epi_mul_q16(fr[2], hi - lo);
+            }
+        }
+        const int32_t l0 = at[0][0] + epi_mul_q16(fr[1], at[0][1] - at[0][0]);
+        const int32_t l1 = at[1][0] + epi_mul_q16(fr[1], at[1][1] - at[1][0]);
+        g[c2] = l0 + epi_mul_q16(fr[0], l1 - l0);
+    }
+}
+
+static int32_t between(int32_t x, int32_t a, int32_t b) {
+    return a <= b ? a <= x && x <= b : b <= x && x <= a;
+}
+
+/* The cast field on colours whose S4 colour c0 is inside the hull, so that q = c0: a colour of C* 2 or less is
+ * rendered as without the field; P = q + n(L*q) + g(q) inside the hull is the target's CIELAB exactly; and a P
+ * outside gives the target without the field, or (where that one needed no move) a CIELAB between it and P. */
+void test_intent_cast_field(void) {
+    const epi_colour_tables_t* t = colour_tables();
+    epi_colour_tables_t* none = cleared(0);
+    epi_colour_tables_t* nofield = cleared(1);
+    epi_intent_ctx_t* ctx = xmalloc(3 * sizeof *ctx);
+    TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx[0], tables(), preset(0)));
+    TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx[1], &nofield->base, preset(0)));
+    TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx[2], &none->base, preset(0)));
+    int dead = 0, inside = 0, far = 0, soft = 0;
+    for (int r = 0; r < 256; r += 17) {
+        for (int gr = 0; gr < 256; gr += 17) {
+            for (int b = 0; b < 256; b += 17) {
+                const epi_rgb_t rgb = {(uint8_t)r, (uint8_t)gr, (uint8_t)b};
+                int16_t ls;
+                epi_intent_lstar_row(&rgb, &ls, 1);
+                pixel_t p[3];
+                for (int k = 0; k < 3; k++) {
+                    epi_intent_pixel_stages(&ctx[k], &rgb, ls, p[k].target, &p[k].st);
+                }
+                if (p[2].st.moved) {
+                    continue; /* q is c0's cusp move */
+                }
+                const int32_t* q = p[0].st.lab_colour;
+                const int64_t c2 = (int64_t)q[1] * q[1] + (int64_t)q[2] * q[2];
+                if (c2 <= 512 * 512) {
+                    TEST_ASSERT_EQUAL_INT32_ARRAY(p[1].st.lab_neutral, p[0].st.lab_neutral, 3);
+                    TEST_ASSERT_EQUAL_INT32_ARRAY(p[1].target, p[0].target, 3);
+                    dead++;
+                    continue;
+                }
+                int32_t g[2], n[2];
+                field_offset(t, q, g);
+                neutral_offset(t, q[0], n);
+                const int32_t pl[3] = {q[0], q[1] + n[0] + g[0], q[2] + n[1] + g[1]};
+                const int32_t* got = p[0].st.lab_neutral;
+                if (!p[0].st.moved && got[0] == pl[0] && got[1] == pl[1] && got[2] == pl[2]) {
+                    inside++;
+                } else if (
+                    got[0] == p[1].st.lab_neutral[0] && got[1] == p[1].st.lab_neutral[1] &&
+                    got[2] == p[1].st.lab_neutral[2]
+                ) {
+                    TEST_ASSERT_EQUAL_INT32_ARRAY(p[1].target, p[0].target, 3);
+                    far++;
+                } else if (!p[1].st.moved) { /* else the blend starts from a CIELAB the stages don't show */
+                    for (int k = 0; k < 3; k++) {
+                        TEST_ASSERT_TRUE(between(got[k], p[1].st.lab_neutral[k], pl[k]));
+                    }
+                    soft++;
+                }
+                TEST_ASSERT_TRUE(hull_inside(p[0].st.xyz));
+            }
+        }
+    }
+    printf("cast field: dead %d, P inside %d, P far %d, soft %d\n", dead, inside, far, soft);
+    TEST_ASSERT_TRUE(dead > 0 && inside > 0 && far > 0 && soft > 0);
+    free(ctx);
+    free(nofield);
+    free(none);
 }
 
 /* Vibrance at its maximum drives a* b* far out (through the linear branch

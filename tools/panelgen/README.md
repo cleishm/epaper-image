@@ -3,8 +3,8 @@
 panelgen generates the C library's constant tables (docs/design.md, "Panel
 tables"). Colour panels come from the library's own derivation:
 `panelgen/gen.py` compiles `colour_tables.c` with `src/epi_colour_panel.c` and the
-sources it links, runs it on the panel's size, inks, codes, σ and neutral-cast knots,
-and renders the integers and panel ID it prints as C. `panelgen/grey.py` computes and renders grey calibrations, and
+sources it links, runs it on the panel's size, inks, codes, σ, neutral-cast knots
+and cast field, and renders the integers and panel ID it prints as C. `panelgen/grey.py` computes and renders grey calibrations, and
 `panelgen/colour.py` holds the sRGB constants behind `src/epi_srgb.c`.
 
 Set up this tool's venv first, from `tools/panelgen` (only pytest; see
@@ -25,7 +25,8 @@ It writes:
   XYZ matrix, both Q16. They are declared in `src/epi_srgb.h`, which is
   written by hand.
 - `src/panels/<panel>.c`: an `epi_colour_tables_t`
-  (`src/epi_panel_tables.h` gives each field's Q format) and the public
+  (`src/epi_panel_tables.h` gives each field's Q format), the cast field's
+  offsets as a `static const int16_t` array the tables point at, and the public
   `epi_panel_<panel>`.
 - With a grey panel and its measured levels (`panelgen gdey075t7 --levels
   …`), `src/panels/<glass>.c` with one grey calibration per mode. See
@@ -33,14 +34,20 @@ It writes:
 
 Panels are defined in `panelgen/panels.py`. A definition holds the codes, the
 size, σ, the presets and optionally a neutral-cast JSON (`neutral`, repo-relative;
-docs/design.md "Neutral cast"). The measured inks come from the ink table it
+docs/design.md "Neutral cast") and a cast-field JSON (`cast_field`, repo-relative;
+`epi_cast_field_t`). The measured inks come from the ink table it
 names (`panelgen/palette.py`). The neutral-cast JSON is
 `{"panel": <ident>, "source": <how it was measured>, "knots": [[L*, a*, b*], ...]}`;
-the EL133UF1's is `measurements/el133uf1-neutral-2026-11-05.json`.
+the EL133UF1's is `measurements/el133uf1-neutral-2026-11-05.json`. The cast-field
+JSON is `{"panel": <ident>, "source": <what the nodes are>, "origin": [L*, a*, b*],
+"counts": [L*, a*, b*], "offsets": [[a*, b*], ...]}`: the first node in whole
+CIELAB units, the node counts per axis, and the offsets in units of 1/256, L*
+outermost, then a*, then b*. The EL133UF1's is
+`measurements/el133uf1-cast-field-2026-11-27.json`.
 
 Each generated file starts with the command above and a SHA-256 of the
 generator's inputs. For a colour panel those are the panel definition, the ink
-table, the neutral-cast JSON (parsed) and a format version. The output is deterministic, so to test
+table, the neutral-cast and cast-field JSON (parsed) and a format version. The output is deterministic, so to test
 reproducibility you regenerate and diff (`--check`), which also catches a change
 in the library's derivation. The pytest suite also regenerates the files twice
 into temporary trees and compares them byte for byte.
@@ -53,9 +60,13 @@ and it has different path separators.
 Generation stops with the panel and the reason, and exits with status 2, if:
 
 - `epi_colour_panel_init` refuses the inks, their nominal colours, the ink count,
-  σ or the neutral-cast knots (docs/design.md, "Colour panels from inks").
+  σ, the neutral-cast knots or the cast field (docs/design.md, "Colour panels from
+  inks").
 - The neutral-cast JSON can't be read, is for another panel, or its knots are not
   triples of numbers.
+- The cast-field JSON can't be read, is for another panel, its origin or counts are
+  not three integers that fit `int8_t` or `uint8_t`, or its offsets are not as
+  many `int16_t` pairs as the counts' product.
 - A preset fails a check `epi_intent_init` makes of it (`gen.check_presets`), or
   there are no presets.
 - No C compiler is found, or the compiler can't be run or fails to compile

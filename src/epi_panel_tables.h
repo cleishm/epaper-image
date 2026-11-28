@@ -33,7 +33,11 @@
  *   lab_to_xyz's ±(2^17 − 1) applies only to its own copies. panel_lab gives
  *   f in [−2^18, 2^21] (lab_f_q19 of an int32 ratio), so |a| ≤ 500·(2^21 + 2^18)
  *   / 2^11 = 576000 and |b| ≤ 230400 in Q8; vibrance multiplies both by at most
- *   3 and the neutral cast adds at most 30·2^8, so c < 2^29.
+ *   3, and the neutral cast adds at most 30·2^8. With a cast field cusp_move
+ *   also gets P, that colour or the Lab cusp_move made of it (no larger) plus
+ *   the neutral and field offsets of at most 30·2^8 each, and T, between P and
+ *   the colour without the field; so |a| ≤ 1728000 + 60·2^8 = 1743360,
+ *   |b| ≤ 706560 and c < 1.9·10^6·2^8 < 2^29.
  *   e1 = k/2 + |ld| + round(c·span/(20·k))
  *      ≤ 2·span + 2^29·100·2^16/(20·2^16) + 1 < 2.7e9 < 2^31.5,
  *   so e1·e1 fits int64, and 2·k·|ld| ≤ k² ≤ (2·span)² < 2^48.
@@ -79,6 +83,10 @@ typedef struct {
      * stage skipped, unless has_neutral. */
     uint8_t has_neutral;
     int16_t neutral_q8[EPI_NEUTRAL_LEN][2];
+    /* Cast field: the config's epi_cast_field_t, its offsets Q8 and the
+     * config's array, not a copy. Unused unless has_cast_field. */
+    uint8_t has_cast_field;
+    epi_cast_field_t cast_field;
 } epi_colour_tables_t;
 
 /* Grey panels (built by epi_grey_panel_init, src/epi_grey_panel.c, or generated). */
@@ -104,6 +112,23 @@ static inline const epi_colour_tables_t* epi_colour_tables(const epi_panel_table
 
 static inline const epi_grey_tables_t* epi_grey_tables(const epi_panel_tables_t* t) {
     return (const epi_grey_tables_t*)t;
+}
+
+/* Why a cast field's grid and offsets pointer are unsound (the counts, the L*
+ * origin, a NULL offsets), as a short static reason, or NULL if they are sound.
+ * The offsets' values are not checked. */
+static inline const char* epi_cast_field_shape_why(const epi_cast_field_t* f) {
+    if (f->lstar_count < 2 || f->lstar_count > 32 || f->a_count < 2 || f->a_count > 32 || f->b_count < 2 ||
+        f->b_count > 32) {
+        return "cast field count outside 2..32";
+    }
+    if (f->lstar0 < 0 || f->lstar0 > 95) {
+        return "cast field L* origin outside [0, 95]";
+    }
+    if (f->offsets == NULL) {
+        return "cast field offsets is NULL";
+    }
+    return NULL;
 }
 
 /* Every grey panel's presets, runtime or generated (src/epi_grey_presets.c):

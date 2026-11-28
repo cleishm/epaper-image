@@ -3,8 +3,8 @@
 The measured ink colours are NOT repeated here: they come from the ink
 table named by `table` (palette.py), in its ink index
 order. This file adds what the ink table does not carry: panel codes, native
-size, sigma, the preset list and the neutral-cast JSON (docs/design.md, "Panel
-tables").
+size, sigma, the preset list, the neutral-cast JSON and the cast-field JSON
+(docs/design.md, "Panel tables").
 """
 
 from __future__ import annotations
@@ -39,6 +39,9 @@ class Panel:
     # Repo-relative neutral-cast JSON ({"panel", "source", "knots": [[L*, a*, b*], ...]};
     # design.md "Neutral cast"), or None for no correction.
     neutral: str | None = None
+    # Repo-relative cast-field JSON ({"panel", "source", "origin": [L*, a*, b*], "counts": [L*, a*, b*],
+    # "offsets": [[a*, b*], ...]}, offsets Q8; epi_cast_field_t), or None for no field.
+    cast_field: str | None = None
 
 
 EL133UF1 = Panel(
@@ -59,6 +62,7 @@ EL133UF1 = Panel(
     ),
     doc='E Ink EL133UF1, Spectra 6, 13.3" 1200x1600 (reTerminal E1004)',
     neutral="tools/panelgen/measurements/el133uf1-neutral-2026-11-05.json",
+    cast_field="tools/panelgen/measurements/el133uf1-cast-field-2026-11-27.json",
 )
 
 PANELS = {p.ident: p for p in (EL133UF1,)}

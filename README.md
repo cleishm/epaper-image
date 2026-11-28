@@ -44,6 +44,11 @@ name the panel lacks. For other settings, copy a preset's `epi_intent_t`, change
 the values you want and pass a pointer to the copy. Starting from zero is a
 trap: vibrance 0 removes colour (1 is off).
 
+The EL133UF1's calibration includes a colour correction: without it, mixed
+colours come out slightly yellow, most visibly blues, greens, skies and skin.
+It adds about a quarter to the conversion time, more on very saturated photos.
+Set `epi_config_t`'s `skip_colour_correction` to convert without it.
+
 A panel's grey levels depend on how it is driven, so a different waveform,
 frame rate, voltage, LUT or driver needs its own calibration.
 
@@ -91,7 +96,7 @@ include(FetchContent)
 FetchContent_Declare(
     epaper_image
     GIT_REPOSITORY https://github.com/cleishm/epaper-image.git
-    GIT_TAG v0.6.0
+    GIT_TAG v0.7.0
 )
 FetchContent_MakeAvailable(epaper_image)
 
@@ -273,9 +278,11 @@ Typical figures:
 Converting a 1600x1200 image to a 1200x1600 colour frame with Lanczos3 takes
 about 0.7 s natively on an Apple silicon laptop and about 1 s as WebAssembly
 under Node. On a 240 MHz ESP32-S3 a photo already at panel size takes about
-47 s, and an 800x480 grey frame takes 3.7 s. Colour times vary with the image:
+59 s, or about 47 s with `skip_colour_correction`, and an 800x480 grey frame
+takes 3.7 s. Colour times vary with the image:
 colours the panel can't show need a search, so a very saturated photo takes
-longer, up to about twice as long.
+longer, up to about twice as long, and the colour correction adds most to
+those.
 
 ### Untrusted images
 

@@ -19,9 +19,9 @@
  * epi_converter_pop or epi_converter_pop_undithered, and must refuse the other.
  * Source rectangles are also set directly, not only by a layout: not finite,
  * negative, -0, denormal, huge, and slivers at the far edge, which init must
- * reject, or accept and then run. Random neutral-cast knots, valid or not, go
- * on the shipped colour inks, and each accepted panel converts greys,
- * near-neutrals and random rows.
+ * reject, or accept and then run. Random neutral-cast knots and cast fields,
+ * valid or not, go on the shipped colour inks, and each accepted panel converts
+ * greys, near-neutrals and random rows.
  *
  * Every check exits nonzero with a message in every build type; the
  * sanitizers report the memory and undefined-behaviour errors.
@@ -654,7 +654,11 @@ static void fuzz_converter(int iters) {
             in = (epi_intent_t){(float)ru(2), (float)ru(2), (float)ru(2), (float)ru(4), (float)ru(4), (float)ru(21)};
         }
         epi_config_t c = {
-            p, ru(4) ? &in : NULL, (uint16_t)(1 + ru(ru(8) ? 120 : 1500)), (uint16_t)(1 + ru(ru(8) ? 80 : 300))
+            p,
+            ru(4) ? &in : NULL,
+            (uint16_t)(1 + ru(ru(8) ? 120 : 1500)),
+            (uint16_t)(1 + ru(ru(8) ? 80 : 300)),
+            ru(2) != 0
         };
         size_t need = epi_converter_workspace_size(&c);
         CHECK(need != 0, "workspace size rejected a valid config");
@@ -1013,7 +1017,7 @@ static long convert_small(const epi_panel_t* p, bool undithered, bool neutral, i
     if (ru(2) == 0) {
         in = (epi_intent_t){(float)ru(2), (float)ru(2), (float)ru(2), (float)ru(4), (float)ru(4), (float)ru(21)};
     }
-    epi_config_t c = {p, ru(4) ? &in : NULL, (uint16_t)(1 + ru(64)), (uint16_t)(1 + ru(40))};
+    epi_config_t c = {p, ru(4) ? &in : NULL, (uint16_t)(1 + ru(64)), (uint16_t)(1 + ru(40)), ru(2) != 0};
     size_t cneed = epi_converter_workspace_size(&c);
     CHECK(
         cneed != 0, "the converter refused an accepted panel [seed=%llu iteration=%d]", (unsigned long long)seed_arg, it
@@ -1353,13 +1357,82 @@ static size_t rand_knots(epi_neutral_knot_t* k, const epi_neutral_knot_t** out) 
     return n;
 }
 
-/* Random neutral-cast knots on the shipped colour inks: size and init must
- * follow the knot rule, and an accepted panel converts greys and
+/* The cast field rule (epi_cast_field_t, epi_colour_panel_config_t), restated
+ * as the oracle. */
+static bool field_rule(const epi_cast_field_t* f) {
+    if (f == NULL) {
+        return true;
+    }
+    if (f->lstar_count < 2 || f->lstar_count > 32 || f->a_count < 2 || f->a_count > 32 || f->b_count < 2 ||
+        f->b_count > 32 || f->lstar0 < 0 || f->lstar0 > 95 || f->offsets == NULL) {
+        return false;
+    }
+    for (size_t i = 0; i < 2u * f->lstar_count * f->a_count * f->b_count; i++) {
+        if (f->offsets[i] < -7680 || f->offsets[i] > 7680) {
+            return false;
+        }
+    }
+    return true;
+}
+
+#define FIELD_MAX_COUNT 6
+
+/* No field, or one of 2 to FIELD_MAX_COUNT nodes per axis anywhere in the int8
+ * origins' reach, offsets mostly at ±30 or inside; sometimes a count, the L*
+ * origin or one offset out of range, or NULL offsets. */
+static const epi_cast_field_t* rand_field(epi_cast_field_t* f, int16_t* offsets) {
+    if (ru(3) == 0) {
+        return NULL;
+    }
+    *f = (epi_cast_field_t){
+        (int8_t)ru(96),
+        (int8_t)(ru(256) - 128),
+        (int8_t)(ru(256) - 128),
+        (uint8_t)(2 + ru(FIELD_MAX_COUNT - 1)),
+        (uint8_t)(2 + ru(FIELD_MAX_COUNT - 1)),
+        (uint8_t)(2 + ru(FIELD_MAX_COUNT - 1)),
+        offsets
+    };
+    const size_t n = 2u * f->lstar_count * f->a_count * f->b_count;
+    for (size_t i = 0; i < n; i++) {
+        offsets[i] = (int16_t)(ru(3) ? (ru(2) ? 7680 : -7680) : (int32_t)ru(15361) - 7680);
+    }
+    if (ru(4) == 0) {
+        static const int16_t odd[] = {7681, -7681, INT16_MAX, INT16_MIN};
+        static const uint8_t odd_count[] = {0, 1, 33, 255};
+        switch (ru(6)) {
+        case 0:
+            f->lstar0 = ru(2) ? -1 : (int8_t)(96 + ru(32));
+            break;
+        case 1:
+            f->lstar_count = odd_count[ru(4)];
+            break;
+        case 2:
+            f->a_count = odd_count[ru(4)];
+            break;
+        case 3:
+            f->b_count = odd_count[ru(4)];
+            break;
+        case 4:
+            f->offsets = NULL;
+            break;
+        default:
+            offsets[ru((uint32_t)n)] = odd[ru(4)];
+            break;
+        }
+    }
+    return f;
+}
+
+/* Random neutral-cast knots and cast fields on the shipped colour inks: size
+ * and init must follow their rules, and an accepted panel converts greys and
  * near-neutrals, dithered and undithered, and then random rows. */
 static void fuzz_neutral(int iters) {
-    long ok = 0, rejected = 0, rows = 0;
+    long ok = 0, rejected = 0, rows = 0, fields = 0;
     for (int it = 0; it < iters; it++) {
         epi_neutral_knot_t knots[17];
+        epi_cast_field_t field;
+        int16_t offsets[2 * FIELD_MAX_COUNT * FIELD_MAX_COUNT * FIELD_MAX_COUNT];
         epi_colour_panel_config_t g;
         memset(&g, 0, sizeof g);
         g.name = "n";
@@ -1369,14 +1442,16 @@ static void fuzz_neutral(int iters) {
         g.ink_count = epi_panel_el133uf1.ink_count;
         g.detail_sigma = 0.3f + rf01() * 10.0f;
         g.neutral_count = rand_knots(knots, &g.neutral);
-        const bool valid = knot_rule(g.neutral, g.neutral_count);
+        g.cast_field = rand_field(&field, offsets);
+        const bool valid = knot_rule(g.neutral, g.neutral_count) && field_rule(g.cast_field);
         const size_t need = epi_colour_panel_size(&g);
         CHECK(
             (need != 0) == valid,
-            "%s knots (%zu, %s) got size %zu [seed=%llu iteration=%d]",
+            "%s knots (%zu, %s) and field (%s) got size %zu [seed=%llu iteration=%d]",
             valid ? "valid" : "invalid",
             g.neutral_count,
             g.neutral ? "non-NULL" : "NULL",
+            g.cast_field ? "given" : "none",
             need,
             (unsigned long long)seed_arg,
             it
@@ -1388,7 +1463,7 @@ static void fuzz_neutral(int iters) {
             const epi_err_t e = epi_colour_panel_init(&g, dummy, sizeof dummy, &p, &why);
             CHECK(
                 e == EPI_ERR_INVALID_ARG && p == NULL && why != NULL && why[0] != '\0',
-                "invalid knots gave %s [seed=%llu iteration=%d]",
+                "invalid knots or field gave %s [seed=%llu iteration=%d]",
                 epi_strerror(e),
                 (unsigned long long)seed_arg,
                 it
@@ -1402,15 +1477,16 @@ static void fuzz_neutral(int iters) {
         const epi_err_t e = epi_colour_panel_init(&g, store + mis, need, &p, &why);
         CHECK(
             e == EPI_OK && p != NULL && why == NULL,
-            "valid knots on the shipped inks gave %s (%s) [seed=%llu iteration=%d]",
+            "valid knots and field on the shipped inks gave %s (%s) [seed=%llu iteration=%d]",
             epi_strerror(e),
             why ? why : "",
             (unsigned long long)seed_arg,
             it
         );
         ok++;
+        fields += g.cast_field != NULL;
         /* Greys and near-neutrals dithered and undithered, then random rows,
-         * whose chroma runs through the fade of the offsets. */
+         * whose chroma runs through the fade of the offsets and the field. */
         for (int conv = 0; conv < 3; conv++) {
             rows += convert_small(p, conv == 1, conv < 2, it);
         }
@@ -1425,7 +1501,7 @@ static void fuzz_neutral(int iters) {
             (unsigned long long)seed_arg
         );
     }
-    printf("neutral: accepted=%ld rejected=%ld rows=%ld\n", ok, rejected, rows);
+    printf("neutral: accepted=%ld (with a field %ld) rejected=%ld rows=%ld\n", ok, fields, rejected, rows);
 }
 
 int main(int argc, char** argv) {

@@ -27,7 +27,7 @@ from .palette import BUILTIN_TABLES
 from .panels import Panel
 
 COMMAND = "cd tools/panelgen && python -m panelgen"
-FORMAT_VERSION = 3  # bump when the emitted layout changes (part of the input hash)
+FORMAT_VERSION = 4  # bump when the emitted layout changes (part of the input hash)
 # Part of the hash of src/epi_srgb.c and of every grey glass.
 RULES = {
     "round": "q(x, bits) = sign(x) * floor(|x| * 2^bits + 0.5)",
@@ -66,17 +66,23 @@ def srgb_inputs() -> dict:
     }
 
 
+def _panel_json(panel: Panel, rel_path: str, label: str) -> dict:
+    """The JSON at rel_path (repo-relative), parsed, which must be an object for this panel; label names it in
+    errors."""
+    try:
+        data = json.loads((REPO / rel_path).read_bytes())
+    except (OSError, json.JSONDecodeError) as e:
+        raise PanelError(f"{panel.name}: {label} JSON {rel_path}: {e}") from None
+    if not isinstance(data, dict) or data.get("panel") != panel.ident:
+        raise PanelError(f"{panel.name}: {label} JSON {rel_path} is not for panel {panel.ident}")
+    return data
+
+
 def neutral_json(panel: Panel) -> dict | None:
     """The panel's neutral-cast JSON, parsed, or None: its knots are [L*, a*, b*] numbers."""
     if panel.neutral is None:
         return None
-    path = REPO / panel.neutral
-    try:
-        data = json.loads(path.read_bytes())
-    except (OSError, json.JSONDecodeError) as e:
-        raise PanelError(f"{panel.name}: neutral JSON {panel.neutral}: {e}") from None
-    if not isinstance(data, dict) or data.get("panel") != panel.ident:
-        raise PanelError(f"{panel.name}: neutral JSON {panel.neutral} is not for panel {panel.ident}")
+    data = _panel_json(panel, panel.neutral, "neutral")
     knots = data.get("knots")
     if not isinstance(knots, list) or not all(
             isinstance(k, list) and len(k) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool)
@@ -85,14 +91,38 @@ def neutral_json(panel: Panel) -> dict | None:
     return data
 
 
+def _is_int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def cast_field_json(panel: Panel) -> dict | None:
+    """The panel's cast-field JSON, parsed, or None. Checked here: the shape, and that every integer fits the C
+    type it becomes; epi_colour_panel_init judges the ranges."""
+    if panel.cast_field is None:
+        return None
+    data = _panel_json(panel, panel.cast_field, "cast-field")
+    origin, counts, offsets = data.get("origin"), data.get("counts"), data.get("offsets")
+    if not (isinstance(origin, list) and len(origin) == 3 and all(_is_int(v) and -128 <= v <= 127 for v in origin)):
+        raise PanelError(f"{panel.name}: cast-field JSON {panel.cast_field}: origin must be 3 integers in -128..127")
+    if not (isinstance(counts, list) and len(counts) == 3 and all(_is_int(v) and 0 <= v <= 255 for v in counts)):
+        raise PanelError(f"{panel.name}: cast-field JSON {panel.cast_field}: counts must be 3 integers in 0..255")
+    if not (isinstance(offsets, list) and len(offsets) == counts[0] * counts[1] * counts[2] and all(
+            isinstance(o, list) and len(o) == 2 and all(_is_int(v) and -32768 <= v <= 32767 for v in o)
+            for o in offsets)):
+        raise PanelError(f"{panel.name}: cast-field JSON {panel.cast_field}: offsets must be counts' product of "
+                         "[a*, b*] pairs of int16")
+    return data
+
+
 def panel_inputs(panel: Panel) -> dict:
-    """The panel definition, its ink table, its neutral-cast JSON (parsed, so line endings don't count) and the
-    format version."""
+    """The panel definition, its ink table, its neutral-cast and cast-field JSON (parsed, so line endings don't
+    count) and the format version."""
     entries = BUILTIN_TABLES[panel.palette][panel.table]
     return {
         "panel": asdict(panel),
         "inks": {k: [list(v[0]), list(v[1])] for k, v in entries.items()},
         "neutral": neutral_json(panel),
+        "cast_field": cast_field_json(panel),
         "format_version": FORMAT_VERSION,
     }
 
@@ -140,10 +170,14 @@ def derive(panel: Panel) -> Derived:
             for v in (code, *measured, *nominal)]
     neutral = neutral_json(panel)
     knots = neutral["knots"] if neutral else []
+    field = cast_field_json(panel)
+    # The field's origin and counts as arguments, its offsets on stdin.
+    field_args = ["1", *map(str, field["origin"] + field["counts"])] if field else ["0"]
+    stdin = " ".join(str(v) for o in field["offsets"] for v in o) if field else ""
     args = [str(panel.width), str(panel.height), repr(panel.detail_sigma), str(len(knots)),
-            *(repr(float(v)) for k in knots for v in k), *inks]
-    r = subprocess.run([_colour_tables_program(), *args], capture_output=True, text=True)
-    if r.returncode == 1:  # the inks, sigma or knots; anything else is a bug
+            *(repr(float(v)) for k in knots for v in k), *field_args, *inks]
+    r = subprocess.run([_colour_tables_program(), *args], input=stdin, capture_output=True, text=True)
+    if r.returncode == 1:  # the inks, sigma, knots or field; anything else is a bug
         raise PanelError(f"{panel.name}: {r.stderr.strip()}")
     r.check_returncode()
     return Derived(panel=panel, ints=json.loads(r.stdout))
@@ -254,11 +288,18 @@ def render_panel(t: Derived) -> tuple[str, str]:
         f"Panel calibration {p.name}: {p.doc}.",
         f"Inks: ink table {p.palette}/{p.table} (tools/panelgen/panelgen/palette.py).",
         *([f"Neutral cast: {p.neutral}."] if p.neutral else []),
+        *([f"Cast field: {p.cast_field}."] if p.cast_field else []),
         "Tables: epi_colour_tables_derive (src/epi_colour_panel.c) and",
         "epi_gaussian_kernel_q15; see src/epi_panel_tables.h for every field's Q format.",
         "The kernel holds tap -r at index 0 through tap +r at index 2r; entries beyond are 0.",
     ])
     out = [head, '#include "epaper_image.h"', '#include "../epi_panel_tables.h"', ""]
+    if I["has_cast_field"]:
+        q8 = I["cast_field_q8"]
+        nl, na, nb = I["cast_field"][3:]
+        out.append(f"/* {nl} x {na} x {nb} (a*, b*) pairs: L* outermost, then a*, then b*. */")
+        out.append(f"static const int16_t {pid}_cast_field_q8[{len(q8)}] = {{")
+        out += [_block(q8, 16, "    "), "};", ""]
     out.append(f"static const epi_ink_t {pid}_inks[{len(p.ink_names)}] = {{")
     for name, code in zip(p.ink_names, p.codes):
         nominal, measured = entries[name]
@@ -300,6 +341,12 @@ def render_panel(t: Derived) -> tuple[str, str]:
     if I["has_neutral"]:
         out.append(f"    .has_neutral = {I['has_neutral']},")
         out.append("    .neutral_q8 =\n        {\n" + _block(I["neutral_q8"], 8, "            ", _row) + "\n        },")
+    if I["has_cast_field"]:
+        out.append(f"    .has_cast_field = {I['has_cast_field']},")
+        out.append("    .cast_field =\n        {")
+        for k, v in zip(("lstar0", "a0", "b0", "lstar_count", "a_count", "b_count"), I["cast_field"]):
+            out.append(f"            .{k} = {v},")
+        out.append(f"            .offsets = {pid}_cast_field_q8,\n        }},")
     out += ["};", ""]
 
     out.append(f"const epi_panel_t epi_panel_{pid} = {{")

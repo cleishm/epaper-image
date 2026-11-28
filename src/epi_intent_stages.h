@@ -13,9 +13,9 @@ typedef struct {
     int32_t lab_panel[3];   /* S1: ink-relative CIELAB of the panel colour */
     int32_t lab_tone[3];    /* S3: after tone + detail */
     int32_t lab_colour[3];  /* S4: after vibrance and veil */
-    int32_t lab_neutral[3]; /* after the neutral cast (lab_colour when the panel has none) */
+    int32_t lab_neutral[3]; /* after the neutral cast and cast field: the CIELAB S5 maps (lab_colour without either) */
     int32_t xyz[3];         /* S5: after the cusp move */
-    uint8_t moved;          /* S5: 1 if the pixel was outside the hull */
+    uint8_t moved;          /* S5: 1 if lab_neutral was outside the hull */
 } epi_intent_stages_t;
 
 /* One pixel of epi_intent_row, also writing its intermediates. */
