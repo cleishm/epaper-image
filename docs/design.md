@@ -1172,7 +1172,8 @@ Everything that runs per pixel is integer code. Right shifts are applied
 only to unsigned values; signed results are formed by negating an unsigned
 magnitude, so no result depends on how a compiler shifts negative numbers.
 Products are formed in int64 and narrowed once. The nonlinear functions are
-integer primitives (`src/epi_math.c`):
+integer primitives, inline in `src/epi_math.h` because under an interpreted
+WebAssembly runtime a call costs about as much as a small body:
 
 - **Cube root** (CIELAB f, OKLab), Q16 in and out, signed. The input is
   normalised to 2^(3q)·u with u in [1, 8), so cbrt = 2^q·cbrt(u), and
@@ -1180,8 +1181,10 @@ integer primitives (`src/epi_math.c`):
   per octave of u) and rounded once. Error is at most max(1 LSB, 2^-16
   relative); the function is odd and monotone by construction.
 - **Cube** (CIELAB f⁻¹): multiplications.
-- **Square root** (hypot, the cusp anchor): exact digit-by-digit integer
-  square root, rounded to nearest where needed.
+- **Square root** (hypot, the cusp anchor, the cast field's fade): exact
+  integer square root by Newton's method from a table seed above the root,
+  corrected to the floor root, then rounded to nearest where needed. A 64-bit
+  input takes one 64-bit division, a library call on a 32-bit target.
 - **atan2** (hue, for vibrance and the cusp move): octant reduction, a Q16
   ratio and a 129-knot table of atan in degrees, result in Q8 degrees,
   within 0.01°.

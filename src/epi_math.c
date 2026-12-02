@@ -1,262 +1,11 @@
 /*
- * Fixed-point maths primitives (docs/design.md, "Fixed-point arithmetic and determinism"). See epi_math.h for the
- * contracts; this file documents the methods.
- *
- * Integer code only shifts unsigned values right and forms signed results
- * by negating unsigned magnitudes, so nothing here is implementation-defined.
- * The only floating point is in epi_cbrt_d, epi_sqrt_d, epi_exp_d, epi_sin_d and
- * epi_gaussian_kernel_q15 (init-time).
+ * Init-time maths in double, and the tables of the integer primitives (docs/design.md, "Fixed-point arithmetic and
+ * determinism"). See epi_math.h for the contracts. This file holds the init-time methods; the integer primitives and
+ * their methods are inline in epi_math.h.
  */
 #include "epi_math.h"
 
 #include "epi_fp.h"
-
-#include <limits.h>
-#include <string.h>
-
-/* Count leading zeros of a non-zero 32-bit value. */
-static inline unsigned epi_clz32(uint32_t v) {
-#if (defined(__GNUC__) || defined(__clang__)) && UINT_MAX == 0xFFFFFFFFu
-    return (unsigned)__builtin_clz(v);
-#else
-    unsigned n = 0;
-    if (v < 0x10000u) {
-        n += 16;
-        v <<= 16;
-    }
-    if (v < 0x1000000u) {
-        n += 8;
-        v <<= 8;
-    }
-    if (v < 0x10000000u) {
-        n += 4;
-        v <<= 4;
-    }
-    if (v < 0x40000000u) {
-        n += 2;
-        v <<= 2;
-    }
-    if (v < 0x80000000u) {
-        n += 1;
-    }
-    return n;
-#endif
-}
-
-/*
- * cbrt (Q16): cbrt(x / 2^16) · 2^16 = cbrt(n · 2^32) with n = |x|.
- * Write n = 2^e · (1 + f), f in [0, 1). Then n · 2^32 = 2^(3q + r) · (1 + f)
- * with e + 32 = 3q + r, r in {0, 1, 2}, so the result is
- * 2^q · cbrt(2^r · (1 + f)). The mantissa u = 2^r · (1 + f) lies in [1, 8)
- * and is looked up in one contiguous table, epi_cbrt_table, that has 128
- * uniform intervals per octave of u (384 intervals, 385 knots):
- *   epi_cbrt_table[128·r + k] = round(cbrt(2^r · (1 + k/128)) · 2^30).
- * The first and last knots are exact (2^30 and 2^31 = cbrt(1), cbrt(8)).
- * Linear interpolation uses the 25 fraction bits below the index; its
- * relative error is ≤ (1/128)² · (2/9) / 8 ≈ 1.7e-6 (≈ 2^-19.2). The result
- * is rounded once, from the Q30 interpolant, by a shift of 30 − q (9..20).
- *
- * Monotone by construction: the table is strictly increasing, the
- * interpolant is non-decreasing in f and never exceeds the next knot, and
- * at an octave wrap (r = 2 → 0, q → q + 1) the last knot 2^31 at shift s
- * rounds to the same value as the first knot 2^30 at shift s − 1.
- * Odd symmetry is exact because the magnitude is computed and then negated.
- */
-int32_t epi_cbrt_q16(int32_t x) {
-    if (x == 0) {
-        return 0;
-    }
-    uint32_t n = epi_abs32(x);
-    unsigned e = 31u - epi_clz32(n);       /* n in [2^e, 2^(e+1)) */
-    uint32_t frac = (n << (31u - e)) << 1; /* f as a 0.32 fraction */
-    unsigned sum = e + 32u;
-    unsigned r = sum % 3u;
-    unsigned q = sum / 3u; /* 10..21 */
-    unsigned idx = (r << EPI_CBRT_TABLE_BITS) + (frac >> (32 - EPI_CBRT_TABLE_BITS));
-    uint32_t w = frac & ((UINT32_C(1) << (32 - EPI_CBRT_TABLE_BITS)) - 1u);
-    uint32_t lo = epi_cbrt_table[idx];
-    uint32_t d = epi_cbrt_table[idx + 1] - lo; /* < 2^22 */
-    uint32_t v = lo + (uint32_t)(((uint64_t)d * w) >> (32 - EPI_CBRT_TABLE_BITS));
-    unsigned s = 30u - q;                               /* 9..20 */
-    uint32_t mag = (v + (UINT32_C(1) << (s - 1))) >> s; /* v ≤ 2^31: no overflow */
-    return x < 0 ? -(int32_t)mag : (int32_t)mag;
-}
-
-/*
- * isqrt: the classic digit-by-digit (bit-pair) method, exact, with a
- * 32-bit fast path. The starting bit is the highest even power of two
- * ≤ x, from clz.
- */
-static uint32_t epi_isqrt32(uint32_t x) {
-    if (x == 0) {
-        return 0;
-    }
-    uint32_t rem = x;
-    uint32_t root = 0;
-    uint32_t bit = UINT32_C(1) << ((31u - epi_clz32(x)) & ~1u);
-    while (bit != 0) {
-        if (rem >= root + bit) {
-            rem -= root + bit;
-            root = (root >> 1) + bit;
-        } else {
-            root >>= 1;
-        }
-        bit >>= 2;
-    }
-    return root;
-}
-
-uint32_t epi_isqrt64(uint64_t x) {
-    if (x <= UINT32_MAX) {
-        return epi_isqrt32((uint32_t)x);
-    }
-    if (x < (UINT64_C(1) << 60)) {
-        /* The same digit-by-digit recurrence, in 32 bits: with m bit pairs
-         * below the top, root = isqrt32(x >> 2m) and rem = (x >> 2m) − root²
-         * are the exact state after the top bits, then each lower pair
-         * gives rem = 4·rem + pair, root = 2·root + (rem ≥ 4·root + 1).
-         * x < 2^60 keeps root < 2^30 and rem ≤ 2·root < 2^31 throughout,
-         * so 4·rem + 3 < 2^32; the low 2m ≤ 28 bits are in x's low word. */
-        unsigned top = 63u - epi_clz32((uint32_t)(x >> 32)); /* 32..59 */
-        unsigned m = (top - 30u) / 2u;                       /* x >> 2m < 2^32 */
-        uint32_t hi = (uint32_t)(x >> (2u * m));
-        uint32_t lo = (uint32_t)x;
-        uint32_t root = epi_isqrt32(hi);
-        uint32_t rem = hi - root * root;
-        for (unsigned j = m; j-- > 0;) {
-            rem = (rem << 2) | ((lo >> (2u * j)) & 3u);
-            uint32_t trial = (root << 2) | 1u;
-            root <<= 1;
-            if (rem >= trial) {
-                rem -= trial;
-                root |= 1u;
-            }
-        }
-        return root;
-    }
-    unsigned top = 63u - epi_clz32((uint32_t)(x >> 32)); /* x ≥ 2^32 */
-    uint64_t rem = x;
-    uint64_t root = 0;
-    uint64_t bit = UINT64_C(1) << (top & ~1u);
-    while (bit != 0) {
-        if (rem >= root + bit) {
-            rem -= root + bit;
-            root = (root >> 1) + bit;
-        } else {
-            root >>= 1;
-        }
-        bit >>= 2;
-    }
-    return (uint32_t)root;
-}
-
-/* hypot: a² + b² ≤ 2^63 in uint64, then its rounded root. */
-int32_t epi_hypot_q(int32_t a, int32_t b) {
-    uint64_t ua = epi_abs32(a);
-    uint64_t ub = epi_abs32(b);
-    uint64_t r = epi_isqrt64_round(ua * ua + ub * ub);
-    return r > (uint64_t)INT32_MAX ? INT32_MAX : (int32_t)r;
-}
-
-/* round(atan(i/128) · 180/π · 2^16), Q16 degrees; 516 bytes. */
-#define EPI_ATAN_TABLE_LEN 129
-static const uint32_t epi_atan_table[EPI_ATAN_TABLE_LEN] = {
-    0,       29335,   58666,   87990,   117304,  146603,  175884,  205144,  234379,  263585,  292760,  321899,  350999,
-    380058,  409070,  438034,  466945,  495801,  524598,  553333,  582003,  610605,  639135,  667591,  695970,  724268,
-    752484,  780613,  808654,  836604,  864460,  892219,  919879,  947438,  974893,  1002241, 1029481, 1056611, 1083627,
-    1110529, 1137313, 1163979, 1190524, 1216947, 1243245, 1269417, 1295461, 1321376, 1347161, 1372813, 1398332, 1423717,
-    1448965, 1474076, 1499049, 1523882, 1548575, 1573127, 1597536, 1621803, 1645926, 1669904, 1693738, 1717426, 1740967,
-    1764362, 1787610, 1810710, 1833663, 1856467, 1879123, 1901631, 1923990, 1946200, 1968261, 1990173, 2011937, 2033552,
-    2055018, 2076336, 2097505, 2118526, 2139399, 2160125, 2180703, 2201134, 2221419, 2241558, 2261551, 2281398, 2301101,
-    2320659, 2340074, 2359345, 2378474, 2397460, 2416306, 2435010, 2453574, 2471999, 2490285, 2508433, 2526443, 2544317,
-    2562055, 2579658, 2597126, 2614461, 2631664, 2648734, 2665673, 2682482, 2699161, 2715711, 2732134, 2748430, 2764600,
-    2780644, 2796564, 2812361, 2828035, 2843587, 2859019, 2874330, 2889523, 2904597, 2919554, 2934395, 2949120,
-};
-
-/*
- * atan2: octant reduction. With mn = min(|x|, |y|) and mx = max, the base
- * angle is atan(mn / mx) in [0°, 45°]. Both are left-normalised by the same
- * shift so mx has bit 31 set, and the ratio t = mn / (mx >> 16) is a 32-bit
- * division giving Q16 (high by at most a relative 2^-15, low by at most
- * 2^-16; clamped to 1). atan(t) in degrees is linearly interpolated from
- * epi_atan_table (129 knots, t step 1/128, Q16 degrees):
- *   epi_atan_table[i] = round(atan(i/128) · 180/π · 2^16),
- * interpolation error ≤ 0.65 · (1/128)² / 8 rad ≈ 0.0003°. The base angle is
- * rounded to Q8 once and then folded exactly: 90° − a if |y| > |x|,
- * 180° − a if x < 0, 360° − a if y < 0, with 360° wrapped to 0.
- */
-int32_t epi_atan2_deg_q8(int32_t y, int32_t x) {
-    uint32_t ax = epi_abs32(x);
-    uint32_t ay = epi_abs32(y);
-    if ((ax | ay) == 0) {
-        return 0;
-    }
-    int swap = ay > ax;
-    uint32_t mn = swap ? ax : ay;
-    uint32_t mx = swap ? ay : ax;
-    unsigned sh = epi_clz32(mx);
-    mx <<= sh;
-    mn <<= sh;
-    uint32_t t = mn / (mx >> 16); /* divisor in [2^15, 2^16) */
-    uint32_t a16;
-    if (t >= 65536u) {
-        a16 = epi_atan_table[EPI_ATAN_TABLE_LEN - 1];
-    } else {
-        uint32_t i = t >> 9;
-        uint32_t w = t & 511u;
-        uint32_t lo = epi_atan_table[i];
-        a16 = lo + (((epi_atan_table[i + 1] - lo) * w + 256u) >> 9);
-    }
-    int32_t a = (int32_t)((a16 + 128u) >> 8); /* Q8, [0, 45·256] */
-    if (swap) {
-        a = 90 * 256 - a;
-    }
-    if (x < 0) {
-        a = 180 * 256 - a;
-    }
-    if (y < 0) {
-        a = EPI_DEG360_Q8 - a;
-    }
-    if (a >= EPI_DEG360_Q8) {
-        a -= EPI_DEG360_Q8;
-    }
-    return a;
-}
-
-/*
- * smoothstep: t = (x − lo)/(hi − lo) in Q30 (rounded 64-bit division;
- * numerator < 2^62), t² and t³ in Q30 with rounding, s = 3t² − 2t³ in Q30
- * (≥ t² ≥ 0 since t ≤ 1), then one rounding to Q16. Intermediate error is
- * ≈ 2^-28, so the result is within 0.5 + 2^-12 LSB.
- */
-int32_t epi_smoothstep_q16(int32_t x, int32_t lo, int32_t hi) {
-    if (x <= lo) {
-        return 0;
-    }
-    if (x >= hi) {
-        return EPI_Q16_ONE;
-    }
-    uint64_t num = (uint64_t)((int64_t)x - (int64_t)lo);  /* 0 < num < den */
-    uint64_t den = (uint64_t)((int64_t)hi - (int64_t)lo); /* < 2^32 */
-    uint64_t t;                                           /* ≤ 2^30 */
-    if (den < (UINT64_C(1) << 16)) {
-        /* The same quotient in 32 bits: with 2^30 = q·den + r it is
-         * num·q + (num·r + den/2)/den, where num·q < 2^30 and
-         * num·r + den/2 < den² + den < 2^32. */
-        uint32_t d = (uint32_t)den;
-        uint32_t n = (uint32_t)num;
-        uint32_t q = (UINT32_C(1) << 30) / d;
-        uint32_t r = (UINT32_C(1) << 30) - q * d;
-        t = n * q + (n * r + (d >> 1)) / d;
-    } else {
-        t = ((num << 30) + (den >> 1)) / den;
-    }
-    uint64_t half = UINT64_C(1) << 29;
-    uint64_t t2 = (t * t + half) >> 30;
-    uint64_t t3 = (t2 * t + half) >> 30;
-    uint64_t s = 3u * t2 - 2u * t3;
-    return (int32_t)((s + (UINT64_C(1) << 13)) >> 14);
-}
 
 /*
  * cbrt in double, no libm, on the domain in epi_math.h. A non-zero input is
@@ -537,6 +286,25 @@ int epi_gaussian_kernel_q15(float sigma_f, uint16_t* taps) {
  * integer / 80-digit decimal arithmetic; every entry rounds to nearest (no
  * entry is within 1e-40 of a tie). The tests re-check each entry against
  * libm. ---- */
+
+/* round(atan(i/128) · 180/π · 2^16), Q16 degrees; 516 bytes. */
+const uint32_t epi_atan_table[EPI_ATAN_TABLE_LEN] = {
+    0,       29335,   58666,   87990,   117304,  146603,  175884,  205144,  234379,  263585,  292760,  321899,  350999,
+    380058,  409070,  438034,  466945,  495801,  524598,  553333,  582003,  610605,  639135,  667591,  695970,  724268,
+    752484,  780613,  808654,  836604,  864460,  892219,  919879,  947438,  974893,  1002241, 1029481, 1056611, 1083627,
+    1110529, 1137313, 1163979, 1190524, 1216947, 1243245, 1269417, 1295461, 1321376, 1347161, 1372813, 1398332, 1423717,
+    1448965, 1474076, 1499049, 1523882, 1548575, 1573127, 1597536, 1621803, 1645926, 1669904, 1693738, 1717426, 1740967,
+    1764362, 1787610, 1810710, 1833663, 1856467, 1879123, 1901631, 1923990, 1946200, 1968261, 1990173, 2011937, 2033552,
+    2055018, 2076336, 2097505, 2118526, 2139399, 2160125, 2180703, 2201134, 2221419, 2241558, 2261551, 2281398, 2301101,
+    2320659, 2340074, 2359345, 2378474, 2397460, 2416306, 2435010, 2453574, 2471999, 2490285, 2508433, 2526443, 2544317,
+    2562055, 2579658, 2597126, 2614461, 2631664, 2648734, 2665673, 2682482, 2699161, 2715711, 2732134, 2748430, 2764600,
+    2780644, 2796564, 2812361, 2828035, 2843587, 2859019, 2874330, 2889523, 2904597, 2919554, 2934395, 2949120,
+};
+
+/* ceil(sqrt(y + 1) · 16) for y = 8..31: epi_isqrt32's seed, above sqrt(x) for every x whose top five bits (at an
+ * even shift) are y. */
+const uint8_t epi_isqrt_seed[24] = {48, 51, 54, 56, 58, 60, 62, 64, 66, 68, 70, 72,
+                                    74, 76, 77, 79, 80, 82, 84, 85, 87, 88, 90, 91};
 
 /* round(cbrt(2^r · (1 + k/128)) · 2^30) at index 128·r + k; 1540 bytes. */
 const uint32_t epi_cbrt_table[385] = {
