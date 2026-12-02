@@ -541,6 +541,8 @@ relative to the grey of the same L\*.
   cusp moves per pixel. On an ESP32-S3 that is 1.2 to 1.3 times the frame time
   on most photographs, and 1.76 times on one with much saturated colour near the
   hull's surface.
+  The cusp move of P only measures |M − P|, so it stops as soon as its
+  bisection is sure to land 4 or more away.
 - Like the neutral cast it is a property of the panel, not a knob of the intent.
   Because of its cost a conversion can leave it out
   (`epi_config_t.skip_colour_correction`): the pixel then takes the path of a

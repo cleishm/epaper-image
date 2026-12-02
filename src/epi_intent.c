@@ -309,9 +309,19 @@ static inline int lab_eq(const int32_t p[3], const int32_t q[3]) {
     return p[0] == q[0] && p[1] == q[1] && p[2] == q[2];
 }
 
-/* Cusp move of an out-of-hull CIELAB (Q8): moved, the in-hull CIELAB it lands on (Q8), and xyz, its XYZ (Q16). */
-static void
-cusp_move(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], int32_t moved[3], unsigned* hint) {
+/*
+ * Cusp move of an out-of-hull CIELAB (Q8): moved, the in-hull CIELAB it lands on (Q8), and xyz, its XYZ (Q16).
+ * With far > 0 (Q8), it may instead return 1 early, leaving moved and xyz unset, once the move is sure to land at
+ * least far from lab, rounded as epi_isqrt64_round rounds |moved − lab|; otherwise it returns 0.
+ */
+static int cusp_move(
+    const epi_colour_tables_t* t,
+    const int32_t lab[3],
+    int32_t xyz[3],
+    int32_t moved[3],
+    unsigned* hint,
+    int32_t far
+) {
     const int64_t lmin = (int64_t)t->lstar_min << 8, lmax = (int64_t)t->lstar_max << 8;
     const int64_t span = lmax - lmin;
     int32_t a = lab[1], b = lab[2];
@@ -326,13 +336,14 @@ cusp_move(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], in
         lab_to_xyz(t, p_hi, xyz);
         if (hull_inside(t, xyz, hint)) {
             copy3(moved, p_hi);
-            return;
+            return 0;
         }
     }
 
     /* Anchor (Ottosson's adaptive L0, α = .05), in Q16 L* units: the rule is
      * homogeneous in the span except for α·C′/k, which becomes α·C·span/k. */
-    int64_t c = (int64_t)epi_hypot_q(a, b) << 8;
+    const int32_t cq = epi_hypot_q(a, b);
+    int64_t c = (int64_t)cq << 8;
     int32_t h = epi_atan2_deg_q8(b, a);
     int32_t hi = h >> 8, hf = h & 255;
     int32_t c0 = t->cusp_lstar[hi], c1 = t->cusp_lstar[hi == 359 ? 0 : hi + 1];
@@ -356,7 +367,13 @@ cusp_move(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], in
      * evaluated (lab_to_xyz + in-gamut test) only when it differs from the
      * CIELAB point of both ends: an end with the same P has the same xyz and
      * so the same inside result. hi starts at s = 1, P(1) = (lq, a, b),
-     * outside (above); lo's P is known once an inside point was found. */
+     * outside (above); lo's P is known once an inside point was found.
+     *
+     * The move lands at some s < hi_s, where P(s)'s a*, b* are (s·a, s·b)
+     * each rounded once, so |moved − lab| > (1 − hi_s)·C − 1/√2 in Q8 units,
+     * C the exact chroma. Once (1 − hi_s)·cq ≥ far + 2, with cq C rounded,
+     * that is above far + 1/2, so the rounded distance is at least far. */
+    const uint64_t far_q16 = far > 0 ? (uint64_t)(far + 2) << 16 : UINT64_MAX;
     int32_t lo = 0, hi_s = EPI_Q16_ONE;
     int have_lo = 0;
     for (int it = 0; it < 16; it++) {
@@ -384,6 +401,9 @@ cusp_move(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], in
             lo = mid;
         } else {
             hi_s = mid;
+            if (far > 0 && (uint64_t)(EPI_Q16_ONE - hi_s) * (uint32_t)cq >= far_q16) {
+                return 1;
+            }
         }
     }
     if (!have_lo) {
@@ -391,6 +411,7 @@ cusp_move(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], in
         lab_to_xyz(t, p_lo, xyz);
     }
     copy3(moved, p_lo);
+    return 0;
 }
 
 /* S5: xyz (Q16) of lab (Q8), cusp-moved when outside the hull, and m the CIELAB
@@ -402,7 +423,7 @@ gamut_map(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], in
         copy3(m, lab);
         return 0;
     }
-    cusp_move(t, lab, xyz, m, hint);
+    cusp_move(t, lab, xyz, m, hint, 0);
     return 1;
 }
 
@@ -503,8 +524,12 @@ cast_field(const epi_colour_tables_t* t, const int32_t c0[3], int32_t lab[3], in
         copy3(xyz, p_xyz);
         return p_moved;
     }
+    /* A move at least CAST_SOFT_Q8 away gives v = 0, so tl = p: the search can stop as soon as that is sure. */
     int32_t xm[3];
-    cusp_move(t, pl, xm, m, hint);
+    if (cusp_move(t, pl, xm, m, hint, CAST_SOFT_Q8)) {
+        copy3(xyz, p_xyz);
+        return p_moved;
+    }
     const int32_t e[3] = {m[0] - pl[0], m[1] - pl[1], m[2] - pl[2]};
     const uint64_t d2 = (uint64_t)epi_dot3(e, e);
     const int32_t v = EPI_Q16_ONE - epi_smoothstep_q16((int32_t)epi_isqrt64_round(d2), 0, CAST_SOFT_Q8);
