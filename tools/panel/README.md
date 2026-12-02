@@ -22,7 +22,6 @@ firmware-e1004/        E1004 ESP-IDF project
 firmware-ee05/         EE05 ESP-IDF project
 components/epi_protocol/  wire protocol shared by both firmwares (UART and
                        USB-Serial-JTAG transports, chunked receive, CRC)
-cmake/idfxx.cmake      IDFXX_PATH support, shared by both projects
 send.py                host sender (--panel e1004|ee05); stdlib + pyserial
 tests/                 pytest, no device needed
 ```
@@ -33,8 +32,7 @@ tests/                 pytest, no device needed
   on macOS it appears as `/dev/cu.wchusbserial*`).
 - ESP-IDF 5.5 or later (built and tested with v6.1). The build gets
   [idfxx](https://github.com/cleishm/idfxx) from the component registry, so the
-  first build needs network access (or a component-manager cache hit). To use a
-  local checkout instead, set `IDFXX_PATH` to it and run `idf.py reconfigure`.
+  first build needs network access (or a component-manager cache hit).
 - Python 3 with pyserial, in this tool's venv (`tools/panel/.venv`):
 
   ```sh
@@ -53,9 +51,6 @@ idf.py set-target esp32s3                        # first time only
 idf.py build
 idf.py -p /dev/cu.wchusbserial110 flash
 ```
-
-`dependencies.lock` is not committed, because with `IDFXX_PATH` set it records
-paths specific to your machine.
 
 ## Send
 
