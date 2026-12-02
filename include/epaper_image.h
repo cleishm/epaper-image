@@ -28,7 +28,7 @@ extern "C" {
 /** @brief Library major version. */
 #define EPI_VERSION_MAJOR 0
 /** @brief Library minor version. */
-#define EPI_VERSION_MINOR 7
+#define EPI_VERSION_MINOR 8
 /** @brief Library patch version. */
 #define EPI_VERSION_PATCH 0
 
