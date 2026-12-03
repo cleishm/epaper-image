@@ -1197,6 +1197,13 @@ Divisions are by init-time reciprocals (the white ink ratios) or by
 constants (the CIELAB inverse, which uses exact rational constants such as
 (L + 16)/116 = (L·2^8 + 4096)·2^14/29 in Q24).
 
+Repeated colours reuse work, since each stage is a function of its inputs
+alone. A pixel whose source colour and base equal its left neighbour's takes
+the neighbour's target. Past S4 the target depends only on S4's colour, so a
+row keeps its last such colour and target. The dither reuses its damping
+coefficients when the target repeats. Flat areas and colours clipped to the
+gamut repeat most.
+
 ### Init-time floating point
 
 The tables that depend on the intent or on a runtime panel are built in

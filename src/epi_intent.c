@@ -750,13 +750,22 @@ void epi_blur_v(const epi_panel_tables_t* tables, const int16_t* const* rows, in
     }
 }
 
+/* A row's last colour after S4 and its target. Everything after S4 depends
+ * only on that colour, so a pixel repeating it repeats the target. */
+typedef struct {
+    int valid;
+    int32_t c0[3];
+    int32_t target[3];
+} intent_last_t;
+
 static inline void intent_pixel(
     const epi_intent_ctx_t* ctx,
     const epi_rgb_t* src,
     int32_t base_q8,
     int32_t target[3],
     unsigned* hint,
-    epi_intent_stages_t* st
+    epi_intent_stages_t* st,
+    intent_last_t* last
 ) {
     const epi_colour_tables_t* t = epi_colour_tables(ctx->tables);
     int32_t lin[3];
@@ -798,6 +807,13 @@ static inline void intent_pixel(
     if (st != NULL) {
         copy3(st->lab_colour, lab);
     }
+    if (last != NULL) {
+        if (last->valid && lab_eq(lab, last->c0)) {
+            copy3(target, last->target);
+            return;
+        }
+        copy3(last->c0, lab);
+    }
 
     /* Neutral cast and S5 */
     int moved;
@@ -818,6 +834,10 @@ static inline void intent_pixel(
 
     /* S6: target linear sRGB, unclamped. */
     epi_mat3_q16(t->xyz_to_lin, xyz, target);
+    if (last != NULL) {
+        copy3(last->target, target);
+        last->valid = 1;
+    }
 }
 
 void epi_intent_pixel_stages(
@@ -828,7 +848,7 @@ void epi_intent_pixel_stages(
     epi_intent_stages_t* st
 ) {
     unsigned hint = 0;
-    intent_pixel(ctx, src, base_q8, target, &hint, st);
+    intent_pixel(ctx, src, base_q8, target, &hint, st, NULL);
 }
 
 void epi_intent_row(
@@ -839,8 +859,17 @@ void epi_intent_row(
     uint16_t width
 ) {
     unsigned hint = 0;
+    intent_last_t last = {0, {0, 0, 0}, {0, 0, 0}};
     for (uint16_t x = 0; x < width; x++) {
-        intent_pixel(ctx, &src[x], base_q8[x], target_lin_q16[x], &hint, NULL);
+        /* The target depends only on the source colour and base (hint only
+         * orders the face tests), so a pixel repeating its left neighbour
+         * repeats its target: flat areas skip the whole pipeline. */
+        if (x > 0 && base_q8[x] == base_q8[x - 1] && src[x].r == src[x - 1].r && src[x].g == src[x - 1].g &&
+            src[x].b == src[x - 1].b) {
+            copy3(target_lin_q16[x], target_lin_q16[x - 1]);
+            continue;
+        }
+        intent_pixel(ctx, &src[x], base_q8[x], target_lin_q16[x], &hint, NULL, &last);
     }
 }
 

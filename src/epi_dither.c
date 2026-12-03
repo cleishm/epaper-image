@@ -185,12 +185,18 @@ void epi_dither_row(epi_dither_ctx_t* ctx, const int32_t (*target_lin_q16)[3], u
     const int rtl = (int)(ctx->row & 1u);
     const int d = rtl ? -1 : 1;
 
+    /* The coefficients depend only on the target, so a target repeating the
+     * previous pixel's reuses them. */
+    const int32_t* prev_t = NULL;
+    int32_t kl = 0, kc = 0;
     for (int k = 0; k < w; k++) {
         const int x = rtl ? w - 1 - k : k;
         const int32_t* t = target_lin_q16[x];
 
-        int32_t kl, kc;
-        epi_dither_damp_coeffs(tb, t, &kl, &kc);
+        if (prev_t == NULL || t[0] != prev_t[0] || t[1] != prev_t[1] || t[2] != prev_t[2]) {
+            epi_dither_damp_coeffs(tb, t, &kl, &kc);
+        }
+        prev_t = t;
 
         int32_t v[3], lab[3];
         for (int c = 0; c < 3; c++) {

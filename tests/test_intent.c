@@ -271,6 +271,31 @@ void test_intent_blur_symmetry(void) {
     TEST_ASSERT_EQUAL_INT16_ARRAY(out, out_rev, W);
 }
 
+/* A row reuses its left neighbour's target only when both the colour and base repeat: every pixel of a row with
+ * repeats, and with neighbours differing in one channel or in base alone, matches the pixel computed on its own. */
+void test_intent_row_repeats(void) {
+    enum { W = 12 };
+    const epi_rgb_t a = {200, 30, 40}, b = {30, 90, 210};
+    const epi_rgb_t src[W] = {a, a, a, {240, 30, 40}, {240, 80, 40}, {240, 80, 120}, a, a, b, b, b, a};
+    int16_t ls[W];
+    epi_intent_lstar_row(src, ls, W);
+    ls[2] += 1; /* same colour as its neighbour, different base */
+    ls[10] -= 1;
+    ls[3] = ls[4] = ls[5] = ls[2]; /* one channel differs from the neighbour, same base */
+    for (size_t i = 0; i < epi_panel_el133uf1.preset_count; i++) {
+        epi_intent_ctx_t ctx;
+        TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx, tables(), preset(i)));
+        int32_t row[W][3];
+        epi_intent_row(&ctx, src, ls, row, W);
+        for (int x = 0; x < W; x++) {
+            int32_t target[3];
+            epi_intent_stages_t st;
+            epi_intent_pixel_stages(&ctx, &src[x], ls[x], target, &st);
+            TEST_ASSERT_EQUAL_INT32_ARRAY(target, row[x], 3);
+        }
+    }
+}
+
 /* Same input and intent → identical context and output; prints an FNV-1a
  * fingerprint of a synthetic image's targets for cross-target comparison. */
 void test_intent_deterministic(void) {
