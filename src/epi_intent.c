@@ -29,6 +29,17 @@
 #include <stddef.h>
 #include <string.h>
 
+/* For the probe's helpers: called at several sites, they are otherwise kept out
+ * of line, and an interpreted WebAssembly runtime then pays for the call and
+ * for passing the arrays through memory. */
+#if defined(__GNUC__) || defined(__clang__)
+#define EPI_ALWAYS_INLINE inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define EPI_ALWAYS_INLINE __forceinline
+#else
+#define EPI_ALWAYS_INLINE inline
+#endif
+
 /* ---- integer helpers ---------------------------------------------------- */
 
 /* x / d rounded half away from zero, d > 0, |x| + d/2 < 2^31. 32-bit
@@ -258,7 +269,7 @@ static inline void neutral_cast(const epi_colour_tables_t* t, int32_t lab[3]) {
  *   a/500             = a_q8·2^14 / 125
  *   b/200             = b_q8·2^13 / 25
  * L is clamped to ±256 and a, b to ±512 L* so the products fit int32. */
-static inline void lab_to_xyz(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3]) {
+static EPI_ALWAYS_INLINE void lab_to_xyz(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3]) {
     const int32_t ab_max = (1 << 17) - 1;
     int32_t l = clamp_i32(lab[0], -(1 << 16), 1 << 16);
     int32_t a = clamp_i32(lab[1], -ab_max, ab_max);
@@ -279,18 +290,23 @@ static inline int64_t hull_face(const epi_colour_tables_t* t, unsigned f, const 
     return epi_dot3(t->hull_n[f], xyz) + t->hull_d[f];
 }
 
-/* Tests the faces cyclically from *hint (0 for a new row) and leaves in *hint
- * the face that rejected xyz (unchanged when inside). The result is the AND of
- * every face test, whatever the order; a hull without faces contains xyz. */
-static inline int hull_inside(const epi_colour_tables_t* t, const int32_t xyz[3], unsigned* hint) {
-    const unsigned n = t->hull_face_count;
-    unsigned f = *hint;
-    for (unsigned i = 0; i < n; i++) {
+/* Tests the faces from *hint (0 for a new row) to the last, then from the
+ * first up to *hint, and leaves in *hint the face that rejected xyz (unchanged
+ * when inside). The result is the AND of every face test, whatever the order;
+ * a hull without faces contains xyz. */
+static EPI_ALWAYS_INLINE int hull_inside(const epi_colour_tables_t* t, const int32_t xyz[3], unsigned* hint) {
+    const unsigned n = t->hull_face_count, h = *hint;
+    for (unsigned f = h; f < n; f++) {
         if (hull_face(t, f, xyz) > 0) {
             *hint = f;
             return 0;
         }
-        f = f + 1 == n ? 0 : f + 1;
+    }
+    for (unsigned f = 0; f < h; f++) {
+        if (hull_face(t, f, xyz) > 0) {
+            *hint = f;
+            return 0;
+        }
     }
     return 1;
 }
