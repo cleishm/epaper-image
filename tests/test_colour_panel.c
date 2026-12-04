@@ -794,7 +794,8 @@ void test_colour_panel_progress_rejected(void) {
 /* The codes of a flat image of one colour, all of which must be `want`. */
 static void assert_flat(const epi_panel_t* p, const epi_intent_t* intent, epi_rgb_t colour, uint8_t want) {
     enum { W = 12, H = 12 };
-    const epi_config_t c = {p, intent, W, H, false};
+    epi_config_t c = config(p, W, H);
+    c.intent = intent;
     size_t need = epi_converter_workspace_size(&c);
     TEST_ASSERT_NOT_EQUAL(0, need);
     void* ws = xmalloc(need);
@@ -834,7 +835,8 @@ void test_colour_panel_pure_black(void) {
 
     enum { W = 64, H = 40 };
     for (size_t k = 0; k < p->preset_count; k++) {
-        const epi_config_t c = {p, p->presets[k].intent, W, H, false};
+        epi_config_t c = config(p, W, H);
+        c.intent = p->presets[k].intent;
         size_t need = epi_converter_workspace_size(&c);
         TEST_ASSERT_NOT_EQUAL(0, need);
         void* ws = xmalloc(need);
@@ -929,7 +931,7 @@ void test_colour_panel_cube(void) {
 
 static void convert_small(const epi_panel_t* p) {
     enum { W = 64, H = 40 };
-    const epi_config_t c = {p, NULL, W, H, false};
+    const epi_config_t c = config(p, W, H);
     size_t need = epi_converter_workspace_size(&c);
     TEST_ASSERT_NOT_EQUAL(0, need);
     void* ws = xmalloc(need);

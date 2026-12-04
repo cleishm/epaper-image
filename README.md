@@ -78,6 +78,8 @@ dependencies:
 On most ESP32 chips, the workspace for a full-width colour panel won't fit in
 free internal RAM, so allocate it from PSRAM (for example with
 `heap_caps_malloc(size, MALLOC_CAP_SPIRAM)`). Grey panels fit in internal RAM.
+Setting `epi_config_t`'s `low_memory` makes a colour panel's workspace about a
+fifth smaller, for slightly slower conversion with the same output.
 
 ### CMake
 
@@ -262,16 +264,16 @@ order:
 
 The library never allocates memory. Converters, resamplers and preview reducers
 run in workspaces you provide and work row by row, so no workspace has to hold a whole image. A
-converter's workspace size depends only on the panel and width. A resampler's
-also grows with the source size, because shrinking an image reads more source
-pixels for each output pixel. `epi_converter_workspace_size`,
+converter's workspace size depends only on the panel, the width and
+`low_memory`. A resampler's also grows with the source size, because shrinking
+an image reads more source pixels for each output pixel. `epi_converter_workspace_size`,
 `epi_resampler_workspace_size` and `epi_grey_panel_size` return exact sizes.
 Typical figures:
 
 | Configuration | Workspace |
 |---|---|
-| Colour (EL133UF1), 1200 wide | 195 KB |
-| Colour (EL133UF1), 1600 wide | 258 KB |
+| Colour (EL133UF1), 1200 wide | 243 KB (197 KB with `low_memory`) |
+| Colour (EL133UF1), 1600 wide | 321 KB (260 KB with `low_memory`) |
 | Grey (GDEY075T7), 800 wide | 90 KB |
 | Resampler, 4000x3000 to 1200x1600 | 21 KB (box) to 102 KB (Lanczos3) |
 

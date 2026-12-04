@@ -77,7 +77,7 @@ static void image_row(uint16_t w, uint16_t y, epi_rgb_t* row) {
 
 /* Converts the test image; returns a malloc'd buffer of h rows of ink codes. */
 static uint8_t* convert(const epi_panel_t* p, const epi_intent_t* intent, uint16_t w, uint16_t h) {
-    epi_config_t cfg = {p, intent, w, h, false};
+    epi_config_t cfg = {p, intent, w, h, false, false};
     size_t ws = epi_converter_workspace_size(&cfg);
     size_t rs = w;
     void* work = ws ? malloc(ws) : NULL;

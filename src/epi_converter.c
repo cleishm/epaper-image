@@ -9,17 +9,21 @@
  *   target                 one row of target linear sRGB, W × 3 int32
  *                          (grey: target Y, W int32)
  *   hblur ring             2r+1 rows of horizontally blurred L*src, int16
- *   scratch                one int16 row: L*src at push (colour), base at pop
- *   source ring            r+1 rows of source sRGB8 (S1 is recomputed)
+ *   scratch                one int16 row: base at pop; with low_memory
+ *                          (colour), also L*src at push
+ *   source ring            r+1 rows of source sRGB8, for S1 again at pop
  *                          (grey: r+1 rows of L*src, int16, kept from the push,
  *                          since S1 is all grey needs from the source)
+ *   L*src ring             colour, unless low_memory: r+1 rows of L*src, int16,
+ *                          kept from the push (else S1 recomputes it)
+ *   cache                  colour: epi_intent_cache_t
  *
- * Input row i goes to source slot i % (r+1) and hblur slot i % (2r+1).
- * Output row y needs source row y and hblur rows y−r..y+r, clamped to
- * [0, H−1] (the replicated edges are repeated row pointers), so it is ready
- * once min(y+r, H−1) has been pushed. A push is accepted only while
+ * Input row i goes to source (and L*src) slot i % (r+1) and hblur slot
+ * i % (2r+1). Output row y needs source row y and hblur rows y−r..y+r,
+ * clamped to [0, H−1] (the replicated edges are repeated row pointers), so it
+ * is ready once min(y+r, H−1) has been pushed. A push is accepted only while
  * pushed − popped ≤ r: that keeps every row a pending output still needs in
- * both rings. Integer-only after init.
+ * every ring. Integer-only after init.
  */
 #include "epaper_image.h"
 #include "epi_dither.h"
@@ -44,7 +48,9 @@ struct epi_converter {
     void* target;    /* colour: int32_t[W][3]; grey: int32_t[W] */
     int16_t* hblur;
     int16_t* scratch;
-    void* source; /* colour: epi_rgb_t rows; grey: int16_t rows of L*src */
+    void* source;              /* colour: epi_rgb_t rows; grey: int16_t rows of L*src */
+    int16_t* lsrc;             /* colour: rows of L*src, or NULL (low_memory) */
+    epi_intent_cache_t* cache; /* colour */
     epi_intent_ctx_t intent;
     epi_dither_ctx_t dither;
 };
@@ -115,7 +121,7 @@ static bool valid_config(const epi_config_t* cfg) {
 
 /* Block sizes, in carving order. */
 typedef struct {
-    size_t conv, err, target, hblur, scratch, source;
+    size_t conv, err, target, hblur, scratch, source, lsrc, cache;
 } ws_layout_t;
 
 static ws_layout_t layout(const epi_config_t* cfg) {
@@ -128,11 +134,13 @@ static ws_layout_t layout(const epi_config_t* cfg) {
     l.hblur = epi_align_up((2 * r + 1) * w * sizeof(int16_t));
     l.scratch = epi_align_up(w * sizeof(int16_t));
     l.source = epi_align_up((r + 1) * w * (grey ? sizeof(int16_t) : sizeof(epi_rgb_t)));
+    l.lsrc = grey || cfg->low_memory ? 0 : epi_align_up((r + 1) * w * sizeof(int16_t));
+    l.cache = grey ? 0 : epi_align_up(sizeof(epi_intent_cache_t));
     return l;
 }
 
 static size_t layout_size(const ws_layout_t* l) {
-    return EPI_WS_ALIGN - 1 + l->conv + l->err + l->target + l->hblur + l->scratch + l->source;
+    return EPI_WS_ALIGN - 1 + l->conv + l->err + l->target + l->hblur + l->scratch + l->source + l->lsrc + l->cache;
 }
 
 size_t epi_converter_workspace_size(const epi_config_t* cfg) {
@@ -177,6 +185,10 @@ epi_err_t epi_converter_init(const epi_config_t* cfg, void* workspace, size_t si
     c->scratch = (int16_t*)(void*)mem;
     mem += l.scratch;
     c->source = mem;
+    mem += l.source;
+    c->lsrc = l.lsrc != 0 ? (int16_t*)(void*)mem : NULL;
+    mem += l.lsrc;
+    c->cache = l.cache != 0 ? (epi_intent_cache_t*)(void*)mem : NULL;
 
     c->tables = p->tables;
     c->width = cfg->width;
@@ -214,7 +226,7 @@ epi_err_t epi_converter_push(epi_converter_t* c, const epi_rgb_t* row) {
     const uint32_t i = c->pushed;
     const size_t slot = (size_t)(i % (r + 1)) * w;
     const bool grey = c->tables->kind == EPI_PANEL_GREY;
-    int16_t* lrow = grey ? (int16_t*)c->source + slot : c->scratch;
+    int16_t* lrow = grey ? (int16_t*)c->source + slot : c->lsrc != NULL ? c->lsrc + slot : c->scratch;
     if (!grey) {
         memcpy((epi_rgb_t*)c->source + slot, row, w * sizeof *row);
     }
@@ -232,8 +244,8 @@ static void indices_to_codes(const epi_converter_t* c, uint8_t* row) {
     }
 }
 
-/* S2's vertical pass, S1 (colour) and S3–S6 for the next output row, into
- * c->target; EPI_OK, or why the row cannot be made yet. */
+/* S2's vertical pass, S1 again (colour) and S3–S6 for the next output
+ * row, into c->target; EPI_OK, or why the row cannot be made yet. */
 static epi_err_t next_target(epi_converter_t* c) {
     if (c->popped >= c->height) {
         return EPI_ERR_FINISHED;
@@ -257,7 +269,15 @@ static epi_err_t next_target(epi_converter_t* c) {
     if (c->tables->kind == EPI_PANEL_GREY) {
         epi_intent_grey_row(&c->intent, (int16_t*)c->source + slot, c->scratch, c->target, c->width);
     } else {
-        epi_intent_row(&c->intent, (epi_rgb_t*)c->source + slot, c->scratch, c->target, c->width);
+        epi_intent_row(
+            &c->intent,
+            (epi_rgb_t*)c->source + slot,
+            c->lsrc != NULL ? c->lsrc + slot : NULL,
+            c->scratch,
+            c->cache,
+            c->target,
+            c->width
+        );
     }
     return EPI_OK;
 }

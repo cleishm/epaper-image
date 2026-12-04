@@ -790,42 +790,57 @@ void epi_blur_v(const epi_panel_tables_t* tables, const int16_t* const* rows, in
     }
 }
 
-/* A row's last colour after S4 and its target. Everything after S4 depends
- * only on that colour, so a pixel repeating it repeats the target. */
-typedef struct {
-    int valid;
-    int32_t c0[3];
-    int32_t target[3];
-} intent_last_t;
-
+/* One pixel. lsrc_q8 points to its L*src, or is NULL to compute it. With a
+ * cache, S1 is skipped for a source colour it holds, and everything after S4
+ * for a colour after S4 it holds: each stage depends only on its inputs. */
 static EPI_ALWAYS_INLINE void intent_pixel(
     const epi_intent_ctx_t* ctx,
     const epi_rgb_t* src,
+    const int16_t* lsrc_q8,
     int32_t base_q8,
     int32_t target[3],
     unsigned* hint,
     epi_intent_stages_t* st,
-    intent_last_t* last
+    epi_intent_cache_t* cache
 ) {
     const epi_colour_tables_t* t = epi_colour_tables(ctx->tables);
     int32_t lin[3];
     int32_t lab[3], xyz[3];
 
     /* S1 */
-    srgb_lin(src, lin);
-    int32_t lsrc = lstar_src(lin);
-    int32_t d = adapt_degree(ctx, lsrc);
-    panel_lab(ctx, lin, d, lab);
-    int32_t share = EPI_Q16_ONE;
-    if (ctx->lift_q8 > 0) {
-        share = low_chroma_share(lab);
-        if (lift_colour(ctx, lsrc, share, lin)) {
-            panel_lab(ctx, lin, d, lab);
+    int32_t lsrc, share;
+    uint32_t key = 0;
+    epi_intent_s1_entry_t* e1 = NULL;
+    if (cache != NULL) {
+        key = 1u + ((uint32_t)src->r << 16 | (uint32_t)src->g << 8 | src->b);
+        e1 = &cache->s1[(key * UINT32_C(2654435761)) >> (32 - EPI_INTENT_S1_BITS)];
+    }
+    if (e1 != NULL && e1->key == key) {
+        lsrc = e1->lsrc;
+        share = e1->share;
+        copy3(lab, e1->lab);
+    } else {
+        srgb_lin(src, lin);
+        lsrc = lsrc_q8 != NULL ? *lsrc_q8 : lstar_src(lin);
+        int32_t d = adapt_degree(ctx, lsrc);
+        panel_lab(ctx, lin, d, lab);
+        share = EPI_Q16_ONE;
+        if (ctx->lift_q8 > 0) {
+            share = low_chroma_share(lab);
+            if (lift_colour(ctx, lsrc, share, lin)) {
+                panel_lab(ctx, lin, d, lab);
+            }
+        }
+        if (e1 != NULL) {
+            e1->key = key;
+            e1->lsrc = lsrc;
+            e1->share = share;
+            copy3(e1->lab, lab);
         }
     }
     if (st != NULL) {
         st->lsrc = lsrc;
-        st->d = d;
+        st->d = adapt_degree(ctx, lsrc);
         copy3(st->lab_panel, lab);
     }
 
@@ -847,12 +862,16 @@ static EPI_ALWAYS_INLINE void intent_pixel(
     if (st != NULL) {
         copy3(st->lab_colour, lab);
     }
-    if (last != NULL) {
-        if (last->valid && lab_eq(lab, last->c0)) {
-            copy3(target, last->target);
+    epi_intent_s4_entry_t* e4 = NULL;
+    if (cache != NULL) {
+        const uint32_t k = (uint32_t)lab[0] * UINT32_C(2654435761) ^ (uint32_t)lab[1] * UINT32_C(2246822519) ^
+            (uint32_t)lab[2] * UINT32_C(3266489917);
+        e4 = &cache->s4[(k * UINT32_C(2654435761)) >> (32 - EPI_INTENT_S4_BITS)];
+        if (e4->valid && lab_eq(lab, e4->lab)) {
+            copy3(target, e4->target);
             return;
         }
-        copy3(last->c0, lab);
+        copy3(e4->lab, lab);
     }
 
     /* Neutral cast and S5 */
@@ -874,9 +893,9 @@ static EPI_ALWAYS_INLINE void intent_pixel(
 
     /* S6: target linear sRGB, unclamped. */
     epi_mat3_q16(t->xyz_to_lin, xyz, target);
-    if (last != NULL) {
-        copy3(last->target, target);
-        last->valid = 1;
+    if (e4 != NULL) {
+        copy3(e4->target, target);
+        e4->valid = 1;
     }
 }
 
@@ -888,18 +907,22 @@ void epi_intent_pixel_stages(
     epi_intent_stages_t* st
 ) {
     unsigned hint = 0;
-    intent_pixel(ctx, src, base_q8, target, &hint, st, NULL);
+    intent_pixel(ctx, src, NULL, base_q8, target, &hint, st, NULL);
 }
 
 void epi_intent_row(
     const epi_intent_ctx_t* ctx,
     const epi_rgb_t* src,
+    const int16_t* lsrc_q8,
     const int16_t* base_q8,
+    epi_intent_cache_t* cache,
     int32_t (*target_lin_q16)[3],
     uint16_t width
 ) {
     unsigned hint = 0;
-    intent_last_t last = {0, {0, 0, 0}, {0, 0, 0}};
+    if (cache != NULL) {
+        memset(cache, 0, sizeof *cache);
+    }
     for (uint16_t x = 0; x < width; x++) {
         /* The target depends only on the source colour and base (hint only
          * orders the face tests), so a pixel repeating its left neighbour
@@ -909,7 +932,9 @@ void epi_intent_row(
             copy3(target_lin_q16[x], target_lin_q16[x - 1]);
             continue;
         }
-        intent_pixel(ctx, &src[x], base_q8[x], target_lin_q16[x], &hint, NULL, &last);
+        intent_pixel(
+            ctx, &src[x], lsrc_q8 != NULL ? &lsrc_q8[x] : NULL, base_q8[x], target_lin_q16[x], &hint, NULL, cache
+        );
     }
 }
 

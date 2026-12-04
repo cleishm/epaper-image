@@ -8,7 +8,7 @@
  *   epi_intent_lstar_row  (S1: L*src, the blur input)
  *   epi_blur_h            (S2, horizontal pass, as each row arrives)
  *   epi_blur_v            (S2, vertical pass, once 2r+1 rows are available)
- *   epi_intent_row        (colour: S1 recomputed + S3–S6, given the row's base)
+ *   epi_intent_row        (colour: S1 again + S3–S6, given the row's base)
  *   epi_intent_grey_row   (grey: S3–S6 from the stored L*src and the base)
  */
 #ifndef EPI_INTENT_H
@@ -53,11 +53,40 @@ void epi_blur_h(const epi_panel_tables_t* tables, const int16_t* in_q8, int16_t*
  * (the caller replicates edge rows by repeating pointers); out is base(y). */
 void epi_blur_v(const epi_panel_tables_t* tables, const int16_t* const* rows, int16_t* out_q8, uint16_t width);
 
-/* S1 (recomputed from src) + S3–S6: target linear sRGB, Q16. Colour only. */
+/* Reuse within a row (design.md "The integer hot path"): S1's results for
+ * recent source colours, and the targets of recent colours after S4, each
+ * direct-mapped by a hash of its key. Plain struct of fixed size, so the
+ * converter can carve it from its workspace; epi_intent_row clears it at the
+ * start of each row, so it needs no initialisation. */
+#define EPI_INTENT_S1_BITS 6
+#define EPI_INTENT_S4_BITS 4
+
+typedef struct {
+    uint32_t key; /* 1 + the colour as 0xRRGGBB; 0 = empty */
+    int32_t lsrc, share;
+    int32_t lab[3]; /* panel CIELAB after the lift */
+} epi_intent_s1_entry_t;
+
+typedef struct {
+    int32_t valid;
+    int32_t lab[3]; /* the colour after S4 */
+    int32_t target[3];
+} epi_intent_s4_entry_t;
+
+typedef struct {
+    epi_intent_s1_entry_t s1[1 << EPI_INTENT_S1_BITS];
+    epi_intent_s4_entry_t s4[1 << EPI_INTENT_S4_BITS];
+} epi_intent_cache_t;
+
+/* S1 + S3–S6: target linear sRGB, Q16. Colour only. lsrc_q8 is src's L*src
+ * as epi_intent_lstar_row computed it, or NULL to compute it again here.
+ * cache, if not NULL, lets repeated colours reuse work. */
 void epi_intent_row(
     const epi_intent_ctx_t* ctx,
     const epi_rgb_t* src,
+    const int16_t* lsrc_q8,
     const int16_t* base_q8,
+    epi_intent_cache_t* cache,
     int32_t (*target_lin_q16)[3],
     uint16_t width
 );

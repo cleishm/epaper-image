@@ -3,6 +3,42 @@
 All notable changes to **epaper-image** are documented in this file. The project
 follows [semantic versioning](https://semver.org/).
 
+## v0.8.0
+
+Makes conversion faster, most of all in a browser running the library as
+WebAssembly without a JIT, at the cost of a larger default workspace for colour
+panels.
+
+**Panel output:** unchanged.
+
+**Memory:** a colour panel's converter workspace is about a quarter larger by
+default: the EL133UF1's grows from 195 KB to 243 KB at 1200 wide, and from
+258 KB to 321 KB at 1600 wide. `epi_converter_workspace_size()` returns the new
+size, so code that allocates what it returns needs no change, but a heap or
+PSRAM budget sized for v0.7.0 may no longer fit. Set `epi_config_t.low_memory`
+to stay within about 2 KB of v0.7.0's size. Grey panels are unchanged.
+
+### Added
+
+- `epi_config_t.low_memory` drops the L\*src rows the converter now keeps
+  between push and pop, (r + 1)·width·2 bytes where r is the panel's detail
+  blur radius (45,600 bytes for the EL133UF1 at 1200 wide), and computes them
+  again instead. The output is the same either way; conversion is 1 to 2%
+  slower. No effect on a grey panel.
+
+Zero means the new default, so code that zero-initialises `epi_config_t` needs
+no change. Code that fills it member by member without zeroing it must set the
+new member.
+
+### Changed
+
+- With the WebAssembly JITs off, a colour frame takes 33 to 43% less time than
+  in v0.7.0. Repeated colours reuse earlier work, the per-pixel maths is
+  inlined, the blurs compute four outputs at a time and the cast field's gamut
+  search stops earlier.
+- The colour converter's workspace holds the kept L\*src rows and about 2 KB of
+  per-row colour caches (see **Memory** above).
+
 ## v0.7.0
 
 Adds the cast field, a per-panel correction of the colour shift that dithered

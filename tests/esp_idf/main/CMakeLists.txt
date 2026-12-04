@@ -22,3 +22,8 @@ idf_component_register(
 # test is skipped (it would take hours emulated).
 target_compile_options(${COMPONENT_LIB} PRIVATE -ffp-contract=off)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE EPI_TEST_EXHAUSTIVE=0)
+# The classic ESP32 has no PSRAM here: its heap cannot hold a colour
+# converter's default workspace beside the golden tests' images.
+if(IDF_TARGET STREQUAL "esp32")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE EPI_TEST_LOW_MEMORY=1)
+endif()
