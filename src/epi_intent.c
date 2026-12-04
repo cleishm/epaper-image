@@ -29,17 +29,6 @@
 #include <stddef.h>
 #include <string.h>
 
-/* For the probe's helpers: called at several sites, they are otherwise kept out
- * of line, and an interpreted WebAssembly runtime then pays for the call and
- * for passing the arrays through memory. */
-#if defined(__GNUC__) || defined(__clang__)
-#define EPI_ALWAYS_INLINE inline __attribute__((always_inline))
-#elif defined(_MSC_VER)
-#define EPI_ALWAYS_INLINE __forceinline
-#else
-#define EPI_ALWAYS_INLINE inline
-#endif
-
 /* ---- integer helpers ---------------------------------------------------- */
 
 /* x / d rounded half away from zero, d > 0, |x| + d/2 < 2^31. 32-bit
@@ -248,7 +237,7 @@ static inline void neutral_offset(const epi_colour_tables_t* t, int32_t l_q8, in
 }
 
 /* (a, b) += w·n(L*), w the colour's low-chroma share; L* is unchanged. */
-static inline void neutral_cast(const epi_colour_tables_t* t, int32_t lab[3]) {
+static EPI_ALWAYS_INLINE void neutral_cast(const epi_colour_tables_t* t, int32_t lab[3]) {
     if (!t->has_neutral) {
         return;
     }
@@ -432,7 +421,7 @@ static int cusp_move(
 
 /* S5: xyz (Q16) of lab (Q8), cusp-moved when outside the hull, and m the CIELAB
  * it is the XYZ of (lab itself when inside). Returns whether lab was outside. */
-static inline int
+static EPI_ALWAYS_INLINE int
 gamut_map(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], int32_t m[3], unsigned* hint) {
     lab_to_xyz(t, lab, xyz);
     if (hull_inside(t, xyz, hint)) {
@@ -809,7 +798,7 @@ typedef struct {
     int32_t target[3];
 } intent_last_t;
 
-static inline void intent_pixel(
+static EPI_ALWAYS_INLINE void intent_pixel(
     const epi_intent_ctx_t* ctx,
     const epi_rgb_t* src,
     int32_t base_q8,

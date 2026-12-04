@@ -23,6 +23,26 @@
 #include <stdint.h>
 #include <string.h>
 
+/* For per-pixel helpers called at several sites, which a compiler otherwise
+ * keeps out of line: an interpreted WebAssembly runtime then pays for each
+ * call and for passing its arrays through memory. */
+#if defined(__GNUC__) || defined(__clang__)
+#define EPI_ALWAYS_INLINE inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define EPI_ALWAYS_INLINE __forceinline
+#else
+#define EPI_ALWAYS_INLINE inline
+#endif
+
+/* Keeps a function out of line. */
+#if defined(__GNUC__) || defined(__clang__)
+#define EPI_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define EPI_NOINLINE __declspec(noinline)
+#else
+#define EPI_NOINLINE
+#endif
+
 /* Q16 one, and hue range in Q8 degrees. */
 #define EPI_Q16_ONE 65536
 #define EPI_DEG360_Q8 (360 * 256)

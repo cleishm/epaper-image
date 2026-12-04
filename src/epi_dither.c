@@ -21,14 +21,6 @@
 
 #include <string.h>
 
-#if defined(__GNUC__) || defined(__clang__)
-#define EPI_NOINLINE __attribute__((noinline))
-#elif defined(_MSC_VER)
-#define EPI_NOINLINE __declspec(noinline)
-#else
-#define EPI_NOINLINE
-#endif
-
 /* Q24 scale of the damping coefficients: 0.05·x for x in Q16 is x·64/5 in
  * Q24, so the .05 factor is applied exactly up to one rounding. */
 #define DAMP_Q 24
@@ -43,7 +35,7 @@ size_t epi_dither_err_size(const epi_panel_tables_t* tables, uint16_t width) {
 }
 
 /* Ink-relative OKLab (Q16) of linear RGB (Q16): M2·cbrt(M1·(x ⊘ w)). */
-static inline void oklab_q16(const epi_colour_tables_t* tb, const int32_t lin[3], int32_t lab[3]) {
+static EPI_ALWAYS_INLINE void oklab_q16(const epi_colour_tables_t* tb, const int32_t lin[3], int32_t lab[3]) {
     int32_t lms[3];
     epi_mat3_q16(tb->lin_to_lms, lin, lms);
     lms[0] = epi_cbrt_q16(lms[0]);
@@ -144,14 +136,22 @@ void epi_dither_damp(const epi_colour_tables_t* tb, const int32_t e[3], int32_t 
     }
 }
 
+/* Out of line on purpose: inlined into epi_dither_row's loop it costs more
+ * than the call (register pressure; measured on Xtensa). Under WebAssembly
+ * it is inlined: an interpreter pays for the call and for passing parts
+ * through memory, and has no registers to run out of. */
+#if defined(__wasm__)
+#define EPI_FS_SPLIT EPI_ALWAYS_INLINE
+#else
+#define EPI_FS_SPLIT EPI_NOINLINE
+#endif
+
 /*
  * Floyd–Steinberg split of one error component: 7/16 ahead, 3/16
  * behind-below, 5/16 below (each rounded), and the remainder ahead-below,
- * so the four parts sum to e exactly. Exported for the host tests (declared
- * in epi_dither.h). Out of line on purpose: inlined into epi_dither_row's
- * loop it costs more than the call (register pressure; measured on Xtensa).
+ * so the four parts sum to e exactly.
  */
-EPI_NOINLINE void epi_dither_fs_split(int32_t e, int32_t parts[4]) {
+static EPI_FS_SPLIT void fs_split(int32_t e, int32_t parts[4]) {
     const uint32_t m = epi_abs32(e);
     if (m < (UINT32_C(1) << 28)) {
         /* epi_round_shift(k·e, 4) is ±((k·|e| + 8) >> 4) with the sign of
@@ -174,6 +174,11 @@ EPI_NOINLINE void epi_dither_fs_split(int32_t e, int32_t parts[4]) {
     parts[1] = p3;
     parts[2] = p5;
     parts[3] = (int32_t)((int64_t)e - p7 - p3 - p5);
+}
+
+/* Exported for the host tests (declared in epi_dither.h). */
+void epi_dither_fs_split(int32_t e, int32_t parts[4]) {
+    fs_split(e, parts);
 }
 
 void epi_dither_row(epi_dither_ctx_t* ctx, const int32_t (*target_lin_q16)[3], uint8_t* idx_out) {
@@ -214,7 +219,7 @@ void epi_dither_row(epi_dither_ctx_t* ctx, const int32_t (*target_lin_q16)[3], u
 
         for (int c = 0; c < 3; c++) {
             int32_t p[4];
-            epi_dither_fs_split(ed[c], p);
+            fs_split(ed[c], p);
             err[x + d][c] += p[0];
             err[x - d][c] += p[1];
             err[x][c] = carry[c] + p[2];
@@ -429,7 +434,7 @@ void epi_dither_grey_row(epi_dither_ctx_t* ctx, const int32_t* target_y_q16, uin
         const int32_t e = v - tb->level_y[i];
         const int32_t ed = epi_sat_i32((int64_t)e - epi_round_shift((int64_t)kl * e, DAMP_Q));
         int32_t p[4];
-        epi_dither_fs_split(ed, p);
+        fs_split(ed, p);
         err[x + d] += p[0];
         err[x - d] += p[1];
         err[x] = carry + p[2];
