@@ -715,34 +715,85 @@ void epi_intent_lstar_row(const epi_rgb_t* src, int16_t* lstar_q8, uint16_t widt
 
 /* Mirrored taps of the symmetric kernel share a multiply: the taps sum to 2^15,
  * so k[j] ≤ 2^14 for j < r, and the sum of two samples is within ±2^16, so
- * the product and the running total stay within ±2^30. */
+ * the product and the running total stay within ±2^30. Each output is the
+ * same sum of exact integer products however the work is grouped. */
+static inline int32_t blur_h_one(const int16_t* in_q8, const uint16_t* k, int r, int w, int x) {
+    int32_t acc = 0;
+    if (x >= r && x + r < w) {
+        const int16_t* p = in_q8 + (x - r);
+        acc = (int32_t)k[r] * p[r];
+        for (int j = 0; j < r; j++) {
+            acc += (int32_t)k[j] * (p[j] + p[2 * r - j]);
+        }
+    } else {
+        for (int j = 0; j <= 2 * r; j++) {
+            int xi = clamp_i32(x + j - r, 0, w - 1);
+            acc += (int32_t)k[j] * in_q8[xi];
+        }
+    }
+    return acc;
+}
+
 void epi_blur_h(const epi_panel_tables_t* tables, const int16_t* in_q8, int16_t* out_q8, uint16_t width) {
     const int r = tables->kernel_radius;
     const uint16_t* k = tables->kernel;
     const int w = width;
-    for (int x = 0; x < w; x++) {
-        int32_t acc = 0;
-        if (x >= r && x + r < w) {
-            const int16_t* p = in_q8 + (x - r);
-            acc = (int32_t)k[r] * p[r];
-            for (int j = 0; j < r; j++) {
-                acc += (int32_t)k[j] * (p[j] + p[2 * r - j]);
-            }
-        } else {
-            for (int j = 0; j <= 2 * r; j++) {
-                int xi = clamp_i32(x + j - r, 0, w - 1);
-                acc += (int32_t)k[j] * in_q8[xi];
-            }
+    int x = 0;
+    for (; x < r && x < w; x++) {
+        out_q8[x] = (int16_t)epi_round_shift(blur_h_one(in_q8, k, r, w, x), 15);
+    }
+    /* Four outputs whose taps are all inside the row: each weight is loaded
+     * once for the four. */
+    for (; x + 4 + r <= w; x += 4) {
+        const int16_t* p = in_q8 + (x - r);
+        const int32_t kr = k[r];
+        int32_t a0 = kr * p[r], a1 = kr * p[r + 1], a2 = kr * p[r + 2], a3 = kr * p[r + 3];
+        for (int j = 0; j < r; j++) {
+            const int16_t* u = p + j;
+            const int16_t* v = p + 2 * r - j;
+            const int32_t kj = k[j];
+            a0 += kj * (u[0] + v[0]);
+            a1 += kj * (u[1] + v[1]);
+            a2 += kj * (u[2] + v[2]);
+            a3 += kj * (u[3] + v[3]);
         }
-        out_q8[x] = (int16_t)epi_round_shift(acc, 15);
+        out_q8[x] = (int16_t)epi_round_shift(a0, 15);
+        out_q8[x + 1] = (int16_t)epi_round_shift(a1, 15);
+        out_q8[x + 2] = (int16_t)epi_round_shift(a2, 15);
+        out_q8[x + 3] = (int16_t)epi_round_shift(a3, 15);
+    }
+    for (; x < w; x++) {
+        out_q8[x] = (int16_t)epi_round_shift(blur_h_one(in_q8, k, r, w, x), 15);
     }
 }
 
 void epi_blur_v(const epi_panel_tables_t* tables, const int16_t* const* rows, int16_t* out_q8, uint16_t width) {
     const int r = tables->kernel_radius;
     const uint16_t* k = tables->kernel;
-    for (uint16_t x = 0; x < width; x++) {
-        int32_t acc = (int32_t)k[r] * rows[r][x];
+    const int16_t* mid = rows[r];
+    const int w = width;
+    int x = 0;
+    /* Four columns at a time: each weight and row pointer is loaded once for
+     * the four. */
+    for (; x + 4 <= w; x += 4) {
+        const int32_t kr = k[r];
+        int32_t a0 = kr * mid[x], a1 = kr * mid[x + 1], a2 = kr * mid[x + 2], a3 = kr * mid[x + 3];
+        for (int j = 0; j < r; j++) {
+            const int16_t* u = rows[j] + x;
+            const int16_t* v = rows[2 * r - j] + x;
+            const int32_t kj = k[j];
+            a0 += kj * (u[0] + v[0]);
+            a1 += kj * (u[1] + v[1]);
+            a2 += kj * (u[2] + v[2]);
+            a3 += kj * (u[3] + v[3]);
+        }
+        out_q8[x] = (int16_t)epi_round_shift(a0, 15);
+        out_q8[x + 1] = (int16_t)epi_round_shift(a1, 15);
+        out_q8[x + 2] = (int16_t)epi_round_shift(a2, 15);
+        out_q8[x + 3] = (int16_t)epi_round_shift(a3, 15);
+    }
+    for (; x < w; x++) {
+        int32_t acc = (int32_t)k[r] * mid[x];
         for (int j = 0; j < r; j++) {
             acc += (int32_t)k[j] * (rows[j][x] + rows[2 * r - j][x]);
         }
