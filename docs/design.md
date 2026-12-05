@@ -286,8 +286,9 @@ in Q32, and converted to ink-relative CIELAB (Q8). The ratios X/Xn, Y/Yn,
 Z/Zn use init-time reciprocals round(2^40/W) instead of a per-pixel division.
 
 The colour converter stores the source row as sRGB8 and repeats this stage
-when the row's output is computed (see [Streaming and output](#streaming-and-output));
-both evaluations compute L\*src with the same code, so they agree exactly.
+when the row's output is computed, taking L\*src as the push computed it
+(see [Streaming and output](#streaming-and-output)); with `low_memory` it
+computes L\*src again, with the same code, so the two agree exactly.
 
 **Lift.** The lift raises a pixel's lightness in S3, and its colour has to rise
 with it or lifted areas lose colour: a\* and b\* left as they are read as washed
@@ -541,6 +542,8 @@ relative to the grey of the same L\*.
   cusp moves per pixel. On an ESP32-S3 that is 1.2 to 1.3 times the frame time
   on most photographs, and 1.76 times on one with much saturated colour near the
   hull's surface.
+  The cusp move of P only measures |M − P|, so it stops as soon as its
+  bisection is sure to land 4 or more away.
 - Like the neutral cast it is a property of the panel, not a knob of the intent.
   Because of its cost a conversion can leave it out
   (`epi_config_t.skip_colour_correction`): the pixel then takes the path of a
@@ -1172,7 +1175,8 @@ Everything that runs per pixel is integer code. Right shifts are applied
 only to unsigned values; signed results are formed by negating an unsigned
 magnitude, so no result depends on how a compiler shifts negative numbers.
 Products are formed in int64 and narrowed once. The nonlinear functions are
-integer primitives (`src/epi_math.c`):
+integer primitives, inline in `src/epi_math.h` because under an interpreted
+WebAssembly runtime a call costs about as much as a small body:
 
 - **Cube root** (CIELAB f, OKLab), Q16 in and out, signed. The input is
   normalised to 2^(3q)·u with u in [1, 8), so cbrt = 2^q·cbrt(u), and
@@ -1180,8 +1184,10 @@ integer primitives (`src/epi_math.c`):
   per octave of u) and rounded once. Error is at most max(1 LSB, 2^-16
   relative); the function is odd and monotone by construction.
 - **Cube** (CIELAB f⁻¹): multiplications.
-- **Square root** (hypot, the cusp anchor): exact digit-by-digit integer
-  square root, rounded to nearest where needed.
+- **Square root** (hypot, the cusp anchor, the cast field's fade): exact
+  integer square root by Newton's method from a table seed above the root,
+  corrected to the floor root, then rounded to nearest where needed. A 64-bit
+  input takes one 64-bit division, a library call on a 32-bit target.
 - **atan2** (hue, for vibrance and the cusp move): octant reduction, a Q16
   ratio and a 129-knot table of atan in degrees, result in Q8 degrees,
   within 0.01°.
@@ -1191,6 +1197,20 @@ integer primitives (`src/epi_math.c`):
 Divisions are by init-time reciprocals (the white ink ratios) or by
 constants (the CIELAB inverse, which uses exact rational constants such as
 (L + 16)/116 = (L·2^8 + 4096)·2^14/29 in Q24).
+
+Repeated colours reuse work, since each stage is a function of its inputs
+alone. A pixel whose source colour and base equal its left neighbour's takes
+the neighbour's target. Photos also repeat a few colours often without their
+being neighbours, so a row keeps two caches, each direct-mapped by a
+multiplicative hash of its key. S1 depends only on the source colour, so the
+first holds S1's results (L\*src, the chroma share and the lifted CIELAB) for
+64 colours, keyed by the sRGB8 colour. Past S4 the target depends only on S4's
+colour, so the second holds 16 such colours and their targets. Both are
+cleared at the start of each row, so a row's work depends on that row alone.
+They are about 2 KB together, so they live in the converter's workspace
+rather than on the stack, which is small on ESP32 tasks. The dither reuses its
+damping coefficients when the target repeats. Flat areas and colours clipped
+to the gamut repeat most.
 
 ### Init-time floating point
 
@@ -1379,24 +1399,30 @@ The converter consumes and produces rows top to bottom; the image height is
 in the config, so it knows when the last row arrives. `push` does the work
 that depends only on the incoming row: S1's L\*src and the horizontal blur
 pass. `pop` does everything for one output row: the vertical blur pass,
-S1 (colour only, recomputed from the stored sRGB8) and S3–S7, then the map
-from ink indices to ink codes.
+S1 again (colour only, from the stored sRGB8 and, unless `low_memory`, the
+stored L\*src) and S3–S7, then the map from ink indices to ink codes.
 
 Output row y needs the source row y and the horizontally blurred rows
 y − r .. y + r, clamped to [0, H − 1], so it is ready once input row
 min(y + r, H − 1) has been pushed. Pushing the last row therefore releases
-all remaining rows, using the replicated bottom edge. The two rings are
-indexed by row number: input row i goes to source slot i mod (r + 1) and blur
-slot i mod (2r + 1). A push is accepted only while pushed − popped ≤ r, which
-keeps every row a pending output still needs in both rings; the caller pops
-until `pop` stops returning `EPI_OK` after every push. A push that breaks
+all remaining rows, using the replicated bottom edge. The rings are indexed
+by row number: input row i goes to source (and L\*src) slot i mod (r + 1) and
+blur slot i mod (2r + 1). A push is accepted only while pushed − popped ≤ r,
+which keeps every row a pending output still needs in every ring; the caller
+pops until `pop` stops returning `EPI_OK` after every push. A push that breaks
 this is a programming error: it asserts in debug builds and is rejected
 otherwise (`push` returns `EPI_ERR_NOT_DRAINED`), without touching memory.
 
 The colour converter stores source rows as sRGB8 rather than S1's results,
-which halves the source ring at the cost of recomputing S1 (a matrix blend
-and three cube roots per pixel) at pop. The grey converter needs nothing
-from the source but L\*src, so it stores that (int16) and runs S1 once.
+which halves the source ring at the cost of repeating S1 (a matrix blend
+and three cube roots per pixel) at pop. L\*src is the exception: push already
+computes it for the blur, so the converter keeps it in a ring of r + 1 rows,
+(r + 1)·W·2 bytes, and pop need not compute it again. `low_memory` in
+`epi_config_t` drops that ring and computes L\*src again at pop, with the same
+code, so the output is unchanged: it trades speed on colour panels for about a
+fifth of the workspace, for devices where memory is the tighter limit. The
+grey converter needs nothing from the source but L\*src, so it stores that
+(int16) and runs S1 once, whatever `low_memory` says.
 
 ### Workspace
 
@@ -1410,14 +1436,18 @@ that alignment minus one byte of slack so any start address works:
 | error row | (W + 2)·3·4 B | (W + 2)·4 B |
 | target row | W·3·4 B | W·4 B |
 | blurred-L\* ring | (2r + 1)·W·2 B | same |
-| scratch row (L\*src at push, base at pop) | W·2 B | same |
+| scratch row (base at pop; L\*src at push with `low_memory`) | W·2 B | same |
 | source ring | (r + 1)·W·3 B (sRGB8) | (r + 1)·W·2 B (L\*src) |
+| L\*src ring, unless `low_memory` | (r + 1)·W·2 B | none |
+| row caches | 1,984 B | none |
 
-The size depends on the panel (through r and the kind) and the width, not
-the height. On a host where that alignment is 8 bytes: the EL133UF1 (r = 18)
-needs 258,095 B at W = 1600, of which the blurred-L\* ring is 118,400 B and
-the source ring 91,200 B, and 195,295 B at W = 1200; the GDEY075T7 (r = 15)
-needs 90,079 B at W = 800. On ESP32 this normally goes in PSRAM.
+The size depends on the panel (through r and the kind), the width and
+`low_memory`, not the height. On a host where that alignment is 8 bytes: the
+EL133UF1 (r = 18) needs 320,903 B at W = 1600, of which the blurred-L\* ring
+is 118,400 B, the source ring 91,200 B and the L\*src ring 60,800 B, and
+242,903 B at W = 1200 (260,103 B and 197,303 B with `low_memory`); the
+GDEY075T7 (r = 15) needs 90,103 B at W = 800. On ESP32 this normally goes in
+PSRAM.
 
 ### Resampler streaming
 

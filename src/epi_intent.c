@@ -237,7 +237,7 @@ static inline void neutral_offset(const epi_colour_tables_t* t, int32_t l_q8, in
 }
 
 /* (a, b) += w·n(L*), w the colour's low-chroma share; L* is unchanged. */
-static inline void neutral_cast(const epi_colour_tables_t* t, int32_t lab[3]) {
+static EPI_ALWAYS_INLINE void neutral_cast(const epi_colour_tables_t* t, int32_t lab[3]) {
     if (!t->has_neutral) {
         return;
     }
@@ -258,7 +258,7 @@ static inline void neutral_cast(const epi_colour_tables_t* t, int32_t lab[3]) {
  *   a/500             = a_q8·2^14 / 125
  *   b/200             = b_q8·2^13 / 25
  * L is clamped to ±256 and a, b to ±512 L* so the products fit int32. */
-static inline void lab_to_xyz(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3]) {
+static EPI_ALWAYS_INLINE void lab_to_xyz(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3]) {
     const int32_t ab_max = (1 << 17) - 1;
     int32_t l = clamp_i32(lab[0], -(1 << 16), 1 << 16);
     int32_t a = clamp_i32(lab[1], -ab_max, ab_max);
@@ -279,18 +279,23 @@ static inline int64_t hull_face(const epi_colour_tables_t* t, unsigned f, const 
     return epi_dot3(t->hull_n[f], xyz) + t->hull_d[f];
 }
 
-/* Tests the faces cyclically from *hint (0 for a new row) and leaves in *hint
- * the face that rejected xyz (unchanged when inside). The result is the AND of
- * every face test, whatever the order; a hull without faces contains xyz. */
-static inline int hull_inside(const epi_colour_tables_t* t, const int32_t xyz[3], unsigned* hint) {
-    const unsigned n = t->hull_face_count;
-    unsigned f = *hint;
-    for (unsigned i = 0; i < n; i++) {
+/* Tests the faces from *hint (0 for a new row) to the last, then from the
+ * first up to *hint, and leaves in *hint the face that rejected xyz (unchanged
+ * when inside). The result is the AND of every face test, whatever the order;
+ * a hull without faces contains xyz. */
+static EPI_ALWAYS_INLINE int hull_inside(const epi_colour_tables_t* t, const int32_t xyz[3], unsigned* hint) {
+    const unsigned n = t->hull_face_count, h = *hint;
+    for (unsigned f = h; f < n; f++) {
         if (hull_face(t, f, xyz) > 0) {
             *hint = f;
             return 0;
         }
-        f = f + 1 == n ? 0 : f + 1;
+    }
+    for (unsigned f = 0; f < h; f++) {
+        if (hull_face(t, f, xyz) > 0) {
+            *hint = f;
+            return 0;
+        }
     }
     return 1;
 }
@@ -309,9 +314,19 @@ static inline int lab_eq(const int32_t p[3], const int32_t q[3]) {
     return p[0] == q[0] && p[1] == q[1] && p[2] == q[2];
 }
 
-/* Cusp move of an out-of-hull CIELAB (Q8): moved, the in-hull CIELAB it lands on (Q8), and xyz, its XYZ (Q16). */
-static void
-cusp_move(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], int32_t moved[3], unsigned* hint) {
+/*
+ * Cusp move of an out-of-hull CIELAB (Q8): moved, the in-hull CIELAB it lands on (Q8), and xyz, its XYZ (Q16).
+ * With far > 0 (Q8), it may instead return 1 early, leaving moved and xyz unset, once the move is sure to land at
+ * least far from lab, rounded as epi_isqrt64_round rounds |moved − lab|; otherwise it returns 0.
+ */
+static int cusp_move(
+    const epi_colour_tables_t* t,
+    const int32_t lab[3],
+    int32_t xyz[3],
+    int32_t moved[3],
+    unsigned* hint,
+    int32_t far
+) {
     const int64_t lmin = (int64_t)t->lstar_min << 8, lmax = (int64_t)t->lstar_max << 8;
     const int64_t span = lmax - lmin;
     int32_t a = lab[1], b = lab[2];
@@ -326,13 +341,14 @@ cusp_move(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], in
         lab_to_xyz(t, p_hi, xyz);
         if (hull_inside(t, xyz, hint)) {
             copy3(moved, p_hi);
-            return;
+            return 0;
         }
     }
 
     /* Anchor (Ottosson's adaptive L0, α = .05), in Q16 L* units: the rule is
      * homogeneous in the span except for α·C′/k, which becomes α·C·span/k. */
-    int64_t c = (int64_t)epi_hypot_q(a, b) << 8;
+    const int32_t cq = epi_hypot_q(a, b);
+    int64_t c = (int64_t)cq << 8;
     int32_t h = epi_atan2_deg_q8(b, a);
     int32_t hi = h >> 8, hf = h & 255;
     int32_t c0 = t->cusp_lstar[hi], c1 = t->cusp_lstar[hi == 359 ? 0 : hi + 1];
@@ -356,7 +372,13 @@ cusp_move(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], in
      * evaluated (lab_to_xyz + in-gamut test) only when it differs from the
      * CIELAB point of both ends: an end with the same P has the same xyz and
      * so the same inside result. hi starts at s = 1, P(1) = (lq, a, b),
-     * outside (above); lo's P is known once an inside point was found. */
+     * outside (above); lo's P is known once an inside point was found.
+     *
+     * The move lands at some s < hi_s, where P(s)'s a*, b* are (s·a, s·b)
+     * each rounded once, so |moved − lab| > (1 − hi_s)·C − 1/√2 in Q8 units,
+     * C the exact chroma. Once (1 − hi_s)·cq ≥ far + 2, with cq C rounded,
+     * that is above far + 1/2, so the rounded distance is at least far. */
+    const uint64_t far_q16 = far > 0 ? (uint64_t)(far + 2) << 16 : UINT64_MAX;
     int32_t lo = 0, hi_s = EPI_Q16_ONE;
     int have_lo = 0;
     for (int it = 0; it < 16; it++) {
@@ -384,6 +406,9 @@ cusp_move(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], in
             lo = mid;
         } else {
             hi_s = mid;
+            if (far > 0 && (uint64_t)(EPI_Q16_ONE - hi_s) * (uint32_t)cq >= far_q16) {
+                return 1;
+            }
         }
     }
     if (!have_lo) {
@@ -391,18 +416,19 @@ cusp_move(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], in
         lab_to_xyz(t, p_lo, xyz);
     }
     copy3(moved, p_lo);
+    return 0;
 }
 
 /* S5: xyz (Q16) of lab (Q8), cusp-moved when outside the hull, and m the CIELAB
  * it is the XYZ of (lab itself when inside). Returns whether lab was outside. */
-static inline int
+static EPI_ALWAYS_INLINE int
 gamut_map(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], int32_t m[3], unsigned* hint) {
     lab_to_xyz(t, lab, xyz);
     if (hull_inside(t, xyz, hint)) {
         copy3(m, lab);
         return 0;
     }
-    cusp_move(t, lab, xyz, m, hint);
+    cusp_move(t, lab, xyz, m, hint, 0);
     return 1;
 }
 
@@ -503,8 +529,12 @@ cast_field(const epi_colour_tables_t* t, const int32_t c0[3], int32_t lab[3], in
         copy3(xyz, p_xyz);
         return p_moved;
     }
+    /* A move at least CAST_SOFT_Q8 away gives v = 0, so tl = p: the search can stop as soon as that is sure. */
     int32_t xm[3];
-    cusp_move(t, pl, xm, m, hint);
+    if (cusp_move(t, pl, xm, m, hint, CAST_SOFT_Q8)) {
+        copy3(xyz, p_xyz);
+        return p_moved;
+    }
     const int32_t e[3] = {m[0] - pl[0], m[1] - pl[1], m[2] - pl[2]};
     const uint64_t d2 = (uint64_t)epi_dot3(e, e);
     const int32_t v = EPI_Q16_ONE - epi_smoothstep_q16((int32_t)epi_isqrt64_round(d2), 0, CAST_SOFT_Q8);
@@ -674,34 +704,85 @@ void epi_intent_lstar_row(const epi_rgb_t* src, int16_t* lstar_q8, uint16_t widt
 
 /* Mirrored taps of the symmetric kernel share a multiply: the taps sum to 2^15,
  * so k[j] ≤ 2^14 for j < r, and the sum of two samples is within ±2^16, so
- * the product and the running total stay within ±2^30. */
+ * the product and the running total stay within ±2^30. Each output is the
+ * same sum of exact integer products however the work is grouped. */
+static inline int32_t blur_h_one(const int16_t* in_q8, const uint16_t* k, int r, int w, int x) {
+    int32_t acc = 0;
+    if (x >= r && x + r < w) {
+        const int16_t* p = in_q8 + (x - r);
+        acc = (int32_t)k[r] * p[r];
+        for (int j = 0; j < r; j++) {
+            acc += (int32_t)k[j] * (p[j] + p[2 * r - j]);
+        }
+    } else {
+        for (int j = 0; j <= 2 * r; j++) {
+            int xi = clamp_i32(x + j - r, 0, w - 1);
+            acc += (int32_t)k[j] * in_q8[xi];
+        }
+    }
+    return acc;
+}
+
 void epi_blur_h(const epi_panel_tables_t* tables, const int16_t* in_q8, int16_t* out_q8, uint16_t width) {
     const int r = tables->kernel_radius;
     const uint16_t* k = tables->kernel;
     const int w = width;
-    for (int x = 0; x < w; x++) {
-        int32_t acc = 0;
-        if (x >= r && x + r < w) {
-            const int16_t* p = in_q8 + (x - r);
-            acc = (int32_t)k[r] * p[r];
-            for (int j = 0; j < r; j++) {
-                acc += (int32_t)k[j] * (p[j] + p[2 * r - j]);
-            }
-        } else {
-            for (int j = 0; j <= 2 * r; j++) {
-                int xi = clamp_i32(x + j - r, 0, w - 1);
-                acc += (int32_t)k[j] * in_q8[xi];
-            }
+    int x = 0;
+    for (; x < r && x < w; x++) {
+        out_q8[x] = (int16_t)epi_round_shift(blur_h_one(in_q8, k, r, w, x), 15);
+    }
+    /* Four outputs whose taps are all inside the row: each weight is loaded
+     * once for the four. */
+    for (; x + 4 + r <= w; x += 4) {
+        const int16_t* p = in_q8 + (x - r);
+        const int32_t kr = k[r];
+        int32_t a0 = kr * p[r], a1 = kr * p[r + 1], a2 = kr * p[r + 2], a3 = kr * p[r + 3];
+        for (int j = 0; j < r; j++) {
+            const int16_t* u = p + j;
+            const int16_t* v = p + 2 * r - j;
+            const int32_t kj = k[j];
+            a0 += kj * (u[0] + v[0]);
+            a1 += kj * (u[1] + v[1]);
+            a2 += kj * (u[2] + v[2]);
+            a3 += kj * (u[3] + v[3]);
         }
-        out_q8[x] = (int16_t)epi_round_shift(acc, 15);
+        out_q8[x] = (int16_t)epi_round_shift(a0, 15);
+        out_q8[x + 1] = (int16_t)epi_round_shift(a1, 15);
+        out_q8[x + 2] = (int16_t)epi_round_shift(a2, 15);
+        out_q8[x + 3] = (int16_t)epi_round_shift(a3, 15);
+    }
+    for (; x < w; x++) {
+        out_q8[x] = (int16_t)epi_round_shift(blur_h_one(in_q8, k, r, w, x), 15);
     }
 }
 
 void epi_blur_v(const epi_panel_tables_t* tables, const int16_t* const* rows, int16_t* out_q8, uint16_t width) {
     const int r = tables->kernel_radius;
     const uint16_t* k = tables->kernel;
-    for (uint16_t x = 0; x < width; x++) {
-        int32_t acc = (int32_t)k[r] * rows[r][x];
+    const int16_t* mid = rows[r];
+    const int w = width;
+    int x = 0;
+    /* Four columns at a time: each weight and row pointer is loaded once for
+     * the four. */
+    for (; x + 4 <= w; x += 4) {
+        const int32_t kr = k[r];
+        int32_t a0 = kr * mid[x], a1 = kr * mid[x + 1], a2 = kr * mid[x + 2], a3 = kr * mid[x + 3];
+        for (int j = 0; j < r; j++) {
+            const int16_t* u = rows[j] + x;
+            const int16_t* v = rows[2 * r - j] + x;
+            const int32_t kj = k[j];
+            a0 += kj * (u[0] + v[0]);
+            a1 += kj * (u[1] + v[1]);
+            a2 += kj * (u[2] + v[2]);
+            a3 += kj * (u[3] + v[3]);
+        }
+        out_q8[x] = (int16_t)epi_round_shift(a0, 15);
+        out_q8[x + 1] = (int16_t)epi_round_shift(a1, 15);
+        out_q8[x + 2] = (int16_t)epi_round_shift(a2, 15);
+        out_q8[x + 3] = (int16_t)epi_round_shift(a3, 15);
+    }
+    for (; x < w; x++) {
+        int32_t acc = (int32_t)k[r] * mid[x];
         for (int j = 0; j < r; j++) {
             acc += (int32_t)k[j] * (rows[j][x] + rows[2 * r - j][x]);
         }
@@ -709,33 +790,57 @@ void epi_blur_v(const epi_panel_tables_t* tables, const int16_t* const* rows, in
     }
 }
 
-static inline void intent_pixel(
+/* One pixel. lsrc_q8 points to its L*src, or is NULL to compute it. With a
+ * cache, S1 is skipped for a source colour it holds, and everything after S4
+ * for a colour after S4 it holds: each stage depends only on its inputs. */
+static EPI_ALWAYS_INLINE void intent_pixel(
     const epi_intent_ctx_t* ctx,
     const epi_rgb_t* src,
+    const int16_t* lsrc_q8,
     int32_t base_q8,
     int32_t target[3],
     unsigned* hint,
-    epi_intent_stages_t* st
+    epi_intent_stages_t* st,
+    epi_intent_cache_t* cache
 ) {
     const epi_colour_tables_t* t = epi_colour_tables(ctx->tables);
     int32_t lin[3];
     int32_t lab[3], xyz[3];
 
     /* S1 */
-    srgb_lin(src, lin);
-    int32_t lsrc = lstar_src(lin);
-    int32_t d = adapt_degree(ctx, lsrc);
-    panel_lab(ctx, lin, d, lab);
-    int32_t share = EPI_Q16_ONE;
-    if (ctx->lift_q8 > 0) {
-        share = low_chroma_share(lab);
-        if (lift_colour(ctx, lsrc, share, lin)) {
-            panel_lab(ctx, lin, d, lab);
+    int32_t lsrc, share;
+    uint32_t key = 0;
+    epi_intent_s1_entry_t* e1 = NULL;
+    if (cache != NULL) {
+        key = 1u + ((uint32_t)src->r << 16 | (uint32_t)src->g << 8 | src->b);
+        e1 = &cache->s1[(key * UINT32_C(2654435761)) >> (32 - EPI_INTENT_S1_BITS)];
+    }
+    if (e1 != NULL && e1->key == key) {
+        lsrc = e1->lsrc;
+        share = e1->share;
+        copy3(lab, e1->lab);
+    } else {
+        srgb_lin(src, lin);
+        lsrc = lsrc_q8 != NULL ? *lsrc_q8 : lstar_src(lin);
+        int32_t d = adapt_degree(ctx, lsrc);
+        panel_lab(ctx, lin, d, lab);
+        share = EPI_Q16_ONE;
+        if (ctx->lift_q8 > 0) {
+            share = low_chroma_share(lab);
+            if (lift_colour(ctx, lsrc, share, lin)) {
+                panel_lab(ctx, lin, d, lab);
+            }
+        }
+        if (e1 != NULL) {
+            e1->key = key;
+            e1->lsrc = lsrc;
+            e1->share = share;
+            copy3(e1->lab, lab);
         }
     }
     if (st != NULL) {
         st->lsrc = lsrc;
-        st->d = d;
+        st->d = adapt_degree(ctx, lsrc);
         copy3(st->lab_panel, lab);
     }
 
@@ -757,6 +862,17 @@ static inline void intent_pixel(
     if (st != NULL) {
         copy3(st->lab_colour, lab);
     }
+    epi_intent_s4_entry_t* e4 = NULL;
+    if (cache != NULL) {
+        const uint32_t k = (uint32_t)lab[0] * UINT32_C(2654435761) ^ (uint32_t)lab[1] * UINT32_C(2246822519) ^
+            (uint32_t)lab[2] * UINT32_C(3266489917);
+        e4 = &cache->s4[(k * UINT32_C(2654435761)) >> (32 - EPI_INTENT_S4_BITS)];
+        if (e4->valid && lab_eq(lab, e4->lab)) {
+            copy3(target, e4->target);
+            return;
+        }
+        copy3(e4->lab, lab);
+    }
 
     /* Neutral cast and S5 */
     int moved;
@@ -777,6 +893,10 @@ static inline void intent_pixel(
 
     /* S6: target linear sRGB, unclamped. */
     epi_mat3_q16(t->xyz_to_lin, xyz, target);
+    if (e4 != NULL) {
+        copy3(e4->target, target);
+        e4->valid = 1;
+    }
 }
 
 void epi_intent_pixel_stages(
@@ -787,19 +907,34 @@ void epi_intent_pixel_stages(
     epi_intent_stages_t* st
 ) {
     unsigned hint = 0;
-    intent_pixel(ctx, src, base_q8, target, &hint, st);
+    intent_pixel(ctx, src, NULL, base_q8, target, &hint, st, NULL);
 }
 
 void epi_intent_row(
     const epi_intent_ctx_t* ctx,
     const epi_rgb_t* src,
+    const int16_t* lsrc_q8,
     const int16_t* base_q8,
+    epi_intent_cache_t* cache,
     int32_t (*target_lin_q16)[3],
     uint16_t width
 ) {
     unsigned hint = 0;
+    if (cache != NULL) {
+        memset(cache, 0, sizeof *cache);
+    }
     for (uint16_t x = 0; x < width; x++) {
-        intent_pixel(ctx, &src[x], base_q8[x], target_lin_q16[x], &hint, NULL);
+        /* The target depends only on the source colour and base (hint only
+         * orders the face tests), so a pixel repeating its left neighbour
+         * repeats its target: flat areas skip the whole pipeline. */
+        if (x > 0 && base_q8[x] == base_q8[x - 1] && src[x].r == src[x - 1].r && src[x].g == src[x - 1].g &&
+            src[x].b == src[x - 1].b) {
+            copy3(target_lin_q16[x], target_lin_q16[x - 1]);
+            continue;
+        }
+        intent_pixel(
+            ctx, &src[x], lsrc_q8 != NULL ? &lsrc_q8[x] : NULL, base_q8[x], target_lin_q16[x], &hint, NULL, cache
+        );
     }
 }
 

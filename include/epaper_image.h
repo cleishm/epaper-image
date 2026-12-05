@@ -28,7 +28,7 @@ extern "C" {
 /** @brief Library major version. */
 #define EPI_VERSION_MAJOR 0
 /** @brief Library minor version. */
-#define EPI_VERSION_MINOR 7
+#define EPI_VERSION_MINOR 8
 /** @brief Library patch version. */
 #define EPI_VERSION_PATCH 0
 
@@ -451,6 +451,12 @@ typedef struct {
      *  which on the EL133UF1 is a slight yellowing. No effect on a panel
      *  without such a correction. */
     bool skip_colour_correction;
+    /** Use less memory, and convert slightly more slowly for a colour
+     *  panel; the output is the same either way. Saves (r + 1)·width·2 bytes, where r is
+     *  the panel's detail blur radius (18 on the EL133UF1): 45,600 bytes at
+     *  width 1200, about a fifth of what the converter needs there. No effect
+     *  on a grey panel. */
+    bool low_memory;
 } epi_config_t;
 
 /** @brief Converter state (opaque; lives in the caller's workspace). */
@@ -459,8 +465,8 @@ typedef struct epi_converter epi_converter_t;
 /**
  * @brief Workspace bytes needed for @p cfg, or 0 if @p cfg is invalid.
  *
- * Depends on the panel and the width only (not the height). Includes
- * alignment slack, so any workspace pointer may be passed to
+ * Depends on the panel, the width and @c low_memory only (not the height).
+ * Includes alignment slack, so any workspace pointer may be passed to
  * epi_converter_init(). The intent's value ranges are checked by
  * epi_converter_init(), not here.
  */

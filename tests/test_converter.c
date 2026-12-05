@@ -71,7 +71,7 @@ static void reference_indices(const epi_intent_t* intent, const epi_rgb_t* img, 
     for (int y = 0; y < h; y++) {
         clamp_rows(hb, w, h, y, r, rows);
         epi_blur_v(t, rows, base, (uint16_t)w);
-        epi_intent_row(ctx, img + (size_t)y * w, base, target, (uint16_t)w);
+        epi_intent_row(ctx, img + (size_t)y * w, NULL, base, NULL, target, (uint16_t)w);
         epi_dither_row(&d, (const int32_t (*)[3])target, idx_out + (size_t)y * w);
     }
     free(err);
@@ -743,6 +743,56 @@ void test_converter_skip_colour_correction(void) {
 static const epi_panel_t* const builtin_panels[] =
     {&epi_panel_el133uf1, &epi_panel_gdey075t7_mono, &epi_panel_gdey075t7_grey4};
 #define BUILTIN_COUNT (sizeof builtin_panels / sizeof builtin_panels[0])
+
+/* low_memory gives the same output for a colour panel, on an image of runs from a small palette broken by noise. Small
+ * enough for every test target's heap. */
+void test_converter_low_memory(void) {
+    enum { W = 96, H = 40 };
+    const size_t n = (size_t)W * H;
+    epi_rgb_t* img = xmalloc(n * sizeof *img);
+    uint8_t* out = xmalloc(n);
+    uint32_t s = 0x9e3779b9u;
+    for (size_t i = 0; i < n;) {
+        const uint32_t v = xorshift32(&s);
+        const uint32_t k = (v >> 8) % 40;
+        const epi_rgb_t c = v & 3 ? (epi_rgb_t){(uint8_t)(k * 53), (uint8_t)(k * 97), (uint8_t)(k * 29)}
+                                  : (epi_rgb_t){(uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)};
+        for (size_t run = 1 + ((v >> 2) & 7); run > 0 && i < n; run--) {
+            img[i++] = c;
+        }
+    }
+    for (size_t p = 0; p < panel()->preset_count; p++) {
+        epi_config_t cfg = config(panel(), W, H);
+        cfg.intent = panel()->presets[p].intent;
+        cfg.low_memory = false;
+        TEST_ASSERT_EQUAL_INT(H, run_converter(&cfg, img, out, NULL));
+        const uint64_t want = fnv1a64(out, n);
+        cfg.low_memory = true;
+        TEST_ASSERT_EQUAL_INT(H, run_converter(&cfg, img, out, NULL));
+        TEST_ASSERT_TRUE(fnv1a64(out, n) == want);
+    }
+    free(out);
+    free(img);
+}
+
+/* low_memory saves exactly the L*src ring, (r + 1)·W·2 bytes, on a colour panel, and nothing on a grey one. */
+void test_converter_low_memory_workspace(void) {
+    static const uint16_t widths[] = {8, 800, 1200, 1600};
+    for (size_t i = 0; i < sizeof widths / sizeof widths[0]; i++) {
+        const uint16_t w = widths[i]; /* a multiple of 8: the ring needs no rounding up */
+        for (size_t p = 0; p < BUILTIN_COUNT; p++) {
+            epi_config_t cfg = config(builtin_panels[p], w, 10);
+            cfg.low_memory = false;
+            const size_t full = epi_converter_workspace_size(&cfg);
+            cfg.low_memory = true;
+            const size_t low = epi_converter_workspace_size(&cfg);
+            const epi_panel_tables_t* t = builtin_panels[p]->tables;
+            const size_t ring = t->kind == EPI_PANEL_COLOUR ? (t->kernel_radius + 1u) * w * 2u : 0;
+            TEST_ASSERT_TRUE(low > 0);
+            TEST_ASSERT_EQUAL_size_t(ring, full - low);
+        }
+    }
+}
 
 /* epi_panel_preset finds every listed preset by name in any case, NULL finds
  * the default, and nothing else is found. */

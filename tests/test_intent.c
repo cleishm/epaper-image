@@ -54,7 +54,7 @@ static pixel_t run_pixel_on(const epi_panel_tables_t* tb, const epi_intent_t* in
     TEST_ASSERT_EQUAL_INT32(ls, p.st.lsrc); /* S1 is recomputed identically */
     /* The production row call agrees with the staged one. */
     int32_t row_target[1][3];
-    epi_intent_row(&ctx, &rgb, &ls, row_target, 1);
+    epi_intent_row(&ctx, &rgb, NULL, &ls, NULL, row_target, 1);
     TEST_ASSERT_EQUAL_INT32_ARRAY(p.target, row_target[0], 3);
     return p;
 }
@@ -271,6 +271,82 @@ void test_intent_blur_symmetry(void) {
     TEST_ASSERT_EQUAL_INT16_ARRAY(out, out_rev, W);
 }
 
+/* Every pixel of a row matches the pixel computed on its own. */
+static void assert_row_matches_pixels(
+    const epi_intent_ctx_t* ctx,
+    const epi_rgb_t* src,
+    const int16_t* base,
+    int32_t (*row)[3],
+    int w
+) {
+    for (int x = 0; x < w; x++) {
+        int32_t target[3];
+        epi_intent_stages_t st;
+        epi_intent_pixel_stages(ctx, &src[x], base[x], target, &st);
+        TEST_ASSERT_EQUAL_INT32_ARRAY(target, row[x], 3);
+    }
+}
+
+/* A row reuses its left neighbour's target only when both the colour and base repeat: every pixel of a row with
+ * repeats, and with neighbours differing in one channel or in base alone, matches the pixel computed on its own. */
+void test_intent_row_repeats(void) {
+    enum { W = 12 };
+    const epi_rgb_t a = {200, 30, 40}, b = {30, 90, 210};
+    const epi_rgb_t src[W] = {a, a, a, {240, 30, 40}, {240, 80, 40}, {240, 80, 120}, a, a, b, b, b, a};
+    int16_t ls[W];
+    epi_intent_lstar_row(src, ls, W);
+    ls[2] += 1; /* same colour as its neighbour, different base */
+    ls[10] -= 1;
+    ls[3] = ls[4] = ls[5] = ls[2]; /* one channel differs from the neighbour, same base */
+    for (size_t i = 0; i < epi_panel_el133uf1.preset_count; i++) {
+        epi_intent_ctx_t ctx;
+        TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx, tables(), preset(i)));
+        int32_t row[W][3];
+        epi_intent_row(&ctx, src, NULL, ls, NULL, row, W);
+        assert_row_matches_pixels(&ctx, src, ls, row, W);
+    }
+}
+
+/* With a cache, a row reuses S1's results only for a source colour it has seen and a target only for a colour after
+ * S4 it has seen: every pixel matches the pixel computed on its own, with L*src passed or recomputed and from a dirty
+ * cache. One colour over many bases gives colours after S4 that differ in L* alone; a palette larger than the caches,
+ * met twice in another order, evicts and reuses entries. */
+void test_intent_row_cache(void) {
+    enum { RUN = 64, PAL = 96, W = RUN + 2 * PAL };
+    epi_rgb_t* src = xmalloc(W * sizeof *src);
+    int16_t* ls = xmalloc(W * sizeof *ls);
+    int16_t* base = xmalloc(W * sizeof *base);
+    int32_t (*row)[3] = xmalloc(W * sizeof *row);
+    epi_intent_cache_t* cache = xmalloc(sizeof *cache);
+    for (int x = 0; x < RUN; x++) {
+        src[x] = (epi_rgb_t){180, 60, 90};
+    }
+    fill_noise(src + RUN, PAL, 0x2545f491u);
+    for (int i = 0; i < PAL; i++) {
+        src[RUN + PAL + i] = src[RUN + (i * 37) % PAL];
+    }
+    epi_intent_lstar_row(src, ls, W);
+    for (int x = 0; x < W; x++) {
+        const int32_t off = x < RUN ? (x - RUN / 2) * 128 : (x % 3 - 1) * 64;
+        const int32_t b = ls[x] + off;
+        base[x] = (int16_t)(b < 0 ? 0 : b > 25600 ? 25600 : b);
+    }
+    for (size_t i = 0; i < epi_panel_el133uf1.preset_count; i++) {
+        epi_intent_ctx_t ctx;
+        TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx, tables(), preset(i)));
+        for (int k = 0; k < 2; k++) {
+            memset(cache, 0xa5, sizeof *cache);
+            epi_intent_row(&ctx, src, k ? ls : NULL, base, cache, row, W);
+            assert_row_matches_pixels(&ctx, src, base, row, W);
+        }
+    }
+    free(cache);
+    free(row);
+    free(base);
+    free(ls);
+    free(src);
+}
+
 /* Same input and intent → identical context and output; prints an FNV-1a
  * fingerprint of a synthetic image's targets for cross-target comparison. */
 void test_intent_deterministic(void) {
@@ -290,8 +366,8 @@ void test_intent_deterministic(void) {
         TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&c2, tables(), preset(i)));
         TEST_ASSERT_EQUAL_MEMORY(&c1, &c2, sizeof c1);
         epi_intent_lstar_row(src, ls, W);
-        epi_intent_row(&c1, src, ls, a, W);
-        epi_intent_row(&c2, src, ls, b, W);
+        epi_intent_row(&c1, src, NULL, ls, NULL, a, W);
+        epi_intent_row(&c2, src, NULL, ls, NULL, b, W);
         TEST_ASSERT_EQUAL_MEMORY(a, b, sizeof a);
         for (int x = 0; x < W; x++) {
             for (int c = 0; c < 3; c++) {

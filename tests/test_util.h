@@ -142,6 +142,13 @@ static inline void fill_hue_ramp(epi_rgb_t* img, int w, int h) {
 
 /* ---- converter drivers -------------------------------------------------------- */
 
+/* 1 where the heap cannot hold a colour converter's default workspace beside
+ * the tests' images (the classic ESP32 test app, without PSRAM): the converter
+ * tests then run with low_memory, whose output is the same. */
+#ifndef EPI_TEST_LOW_MEMORY
+#define EPI_TEST_LOW_MEMORY 0
+#endif
+
 static inline epi_config_t config(const epi_panel_t* p, uint16_t w, uint16_t h) {
     epi_config_t c;
     memset(&c, 0, sizeof c);
@@ -149,6 +156,7 @@ static inline epi_config_t config(const epi_panel_t* p, uint16_t w, uint16_t h) 
     c.intent = NULL;
     c.width = w;
     c.height = h;
+    c.low_memory = EPI_TEST_LOW_MEMORY;
     return c;
 }
 
