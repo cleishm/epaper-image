@@ -34,7 +34,6 @@ typedef struct {
     int32_t lift_q8;           /* L* Q8, 0 = off */
     int32_t white_recip[3];    /* colour: round(2^40 / white_xyz[c]): X/Xw Q25 = (X Q32 · r) >> 31 */
     int32_t grey_lstar_min_q8; /* grey: L*min = L*(level_y[0]), Q8 (0 for colour) */
-    uint8_t skip_cast_field;   /* colour: leave the panel's cast field out; set by the caller after init */
 } epi_intent_ctx_t;
 
 /* Validates the intent (ranges per include/epaper_image.h) and builds the
@@ -42,6 +41,16 @@ typedef struct {
  * determinism"). Pointers non-NULL; panel tables already validated
  * (tables_valid, epi_converter.c). */
 epi_err_t epi_intent_init(epi_intent_ctx_t* ctx, const epi_panel_tables_t* tables, const epi_intent_t* intent);
+
+/* Computes the target of an S4 colour lab (CIELAB Q8) with the neutral cast,
+ * cast field, S5 and S6. The target is linear sRGB Q16, unclamped. It depends
+ * only on lab and the panel. */
+void epi_colour_target(const epi_colour_tables_t* t, const int32_t lab[3], int32_t target[3]);
+
+/* Interpolates the colour lookup table's nodes at lab, a colour (CIELAB Q8)
+ * inside the grid (src/epi_panel_tables.h). Ignores the flags. This is the
+ * converter's own code, and init uses it to build the flags. */
+void epi_colour_lut_interp(const epi_colour_tables_t* t, const int32_t lab[3], int32_t target[3]);
 
 /* S1: L*src (Q8) of each pixel. */
 void epi_intent_lstar_row(const epi_rgb_t* src, int16_t* lstar_q8, uint16_t width);

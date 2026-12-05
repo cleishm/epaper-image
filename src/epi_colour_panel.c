@@ -38,6 +38,8 @@ typedef struct {
     epi_panel_t panel;
     epi_colour_tables_t tables;
     epi_ink_t inks[EPI_MAX_INKS];
+    int16_t lut_nodes[3 * EPI_LUT_NODES];
+    uint8_t lut_flags[EPI_LUT_FLAG_BYTES];
 } colour_storage_t;
 
 #define COLOUR_ALIGN ((size_t)_Alignof(colour_storage_t))
@@ -98,6 +100,19 @@ typedef struct {
 static epi_err_t reject(const char** why, const char* reason) {
     *why = reason;
     return EPI_ERR_INVALID_ARG;
+}
+
+/* The caller's progress callback and the steps reported so far, of EPI_COLOUR_PROGRESS_TOTAL. */
+typedef struct {
+    epi_progress_fn_t fn;
+    void* ctx;
+    unsigned done;
+} progress_t;
+
+/* Reports one more step. Returns false if the callback asks to cancel. */
+static bool progress_step(progress_t* p) {
+    p->done++;
+    return p->fn == NULL || p->fn(p->ctx, p->done, EPI_COLOUR_PROGRESS_TOTAL);
 }
 
 /* q(x, n) = sign(x)·⌊|x|·2^n + 0.5⌋, with scale = 2^n. */
@@ -406,8 +421,7 @@ static epi_err_t cusp_table(
     double lmax,
     epi_colour_tables_t* t,
     const char** why,
-    epi_progress_fn_t progress,
-    void* progress_ctx
+    progress_t* progress
 ) {
     const double coarse_step = (lmax - lmin) / (CUSP_L_SAMPLES - 1);
     unsigned hint = 0;
@@ -458,7 +472,7 @@ static epi_err_t cusp_table(
             return reject(why, "a hue peaks too close to the end of the neutral range; often a strongly tinted black");
         }
         t->cusp_lstar[hue] = (uint16_t)cusp;
-        if (progress != NULL && !progress(progress_ctx, (unsigned)hue + 1, 360)) {
+        if (!progress_step(progress)) {
             return EPI_ERR_CANCELLED;
         }
     }
@@ -548,11 +562,151 @@ static void neutral_table(const epi_neutral_knot_t* knots, size_t n, epi_colour_
     }
 }
 
+/* ---- the colour lookup table -------------------------------------------------------- */
+
+/* The inverse of xyz_to_lin, and W, which convert a target (linear sRGB Q16) to ink-relative CIELAB for the flags'
+ * ΔE. */
+typedef struct {
+    mat3_t lin_to_xyz;
+    double white[3];
+} lut_lab_t;
+
+/* The CIELAB of target. Returns false if a ratio to W is outside epi_cbrt_d's domain or is not a number, and the
+ * point is then flagged. */
+static bool lut_lab(const lut_lab_t* c, const int32_t target[3], double lab[3]) {
+    double f[3];
+    for (int i = 0; i < 3; i++) {
+        const double* m = c->lin_to_xyz.m[i];
+        const double r = (m[0] * target[0] + m[1] * target[1] + m[2] * target[2]) / Q16 / c->white[i];
+        if (!(r < 2.0)) {
+            return false;
+        }
+        f[i] = epi_lab_f_d(r);
+    }
+    lab[0] = 116.0 * f[1] - 16.0;
+    lab[1] = 500.0 * (f[0] - f[1]);
+    lab[2] = 200.0 * (f[1] - f[2]);
+    return true;
+}
+
+/* The first and last cell on an axis (of count − 1 cells) that index i of the half-step lattice is in or on. The
+ * nodes are at even i. */
+static void lut_cells(int i, int count, int* lo, int* hi) {
+    *lo = i & 1 ? i / 2 : i / 2 - 1;
+    *hi = i / 2 < count - 1 ? i / 2 : count - 2;
+    *lo = *lo < 0 ? 0 : *lo;
+}
+
+/* With set true, flags the cells around half-step lattice point (i, j, k). With set false, returns whether those
+ * cells are all flagged. */
+static bool lut_flag_around(uint8_t* flags, int i, int j, int k, bool set) {
+    int l0, l1, a0, a1, b0, b1;
+    lut_cells(i, EPI_LUT_L_COUNT, &l0, &l1);
+    lut_cells(j, EPI_LUT_A_COUNT, &a0, &a1);
+    lut_cells(k, EPI_LUT_B_COUNT, &b0, &b1);
+    for (int l = l0; l <= l1; l++) {
+        for (int a = a0; a <= a1; a++) {
+            for (int b = b0; b <= b1; b++) {
+                const size_t cell = ((size_t)l * (EPI_LUT_A_COUNT - 1) + (size_t)a) * (EPI_LUT_B_COUNT - 1) + (size_t)b;
+                const uint8_t bit = (uint8_t)(1u << (cell & 7));
+                if (set) {
+                    flags[cell >> 3] |= bit;
+                } else if (!(flags[cell >> 3] & bit)) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+/*
+ * Builds the colour lookup table of t into nodes and flags (src/epi_panel_tables.h), and points t at them. t's other
+ * tables must be complete. A node whose target doesn't fit int16 (a channel outside [0, 1)) is stored clamped, and
+ * every cell it touches is flagged. Then each point of the half-step lattice is tested once. Each point that is not
+ * a node is a cell centre, face centre or edge midpoint of the cells around it. If the table's interpolation at the
+ * point, by the converter's code, is more than EPI_LUT_FLAG_DE from epi_colour_target, all those cells are flagged.
+ * A point whose cells are all flagged already is skipped.
+ */
+static epi_err_t lut_build(epi_colour_tables_t* t, int16_t* nodes, uint8_t* flags, progress_t* progress) {
+    t->lut_nodes = nodes;
+    t->lut_flags = flags;
+    memset(flags, 0, EPI_LUT_FLAG_BYTES);
+    size_t n = 0;
+    for (int i = 0; i < EPI_LUT_L_COUNT; i++) {
+        for (int j = 0; j < EPI_LUT_A_COUNT; j++) {
+            for (int k = 0; k < EPI_LUT_B_COUNT; k++) {
+                const int32_t lab[3] = {
+                    EPI_LUT_L_LO + i * EPI_LUT_L_STEP,
+                    EPI_LUT_A_LO + j * EPI_LUT_AB_STEP,
+                    EPI_LUT_B_LO + k * EPI_LUT_AB_STEP
+                };
+                int32_t target[3];
+                epi_colour_target(t, lab, target);
+                bool fits = true;
+                for (int c = 0; c < 3; c++) {
+                    const int32_t v = target[c] < 0 ? 0 : (target[c] > 65535 ? 65535 : target[c]);
+                    fits = fits && v == target[c];
+                    nodes[n++] = (int16_t)(v - 32768);
+                }
+                if (!fits) {
+                    lut_flag_around(flags, 2 * i, 2 * j, 2 * k, true);
+                }
+            }
+        }
+        if (!progress_step(progress)) {
+            return EPI_ERR_CANCELLED;
+        }
+    }
+
+    lut_lab_t c;
+    mat3_t to_lin;
+    for (int r = 0; r < 3; r++) {
+        c.white[r] = t->white_xyz[r] / Q16;
+        for (int k = 0; k < 3; k++) {
+            to_lin.m[r][k] = t->xyz_to_lin[r][k] / Q16;
+        }
+    }
+    c.lin_to_xyz = mat3_inverse(&to_lin);
+    const double limit = EPI_LUT_FLAG_DE * EPI_LUT_FLAG_DE;
+    for (int i = 0; i < 2 * EPI_LUT_L_COUNT - 1; i++) {
+        for (int j = 0; j < 2 * EPI_LUT_A_COUNT - 1; j++) {
+            for (int k = 0; k < 2 * EPI_LUT_B_COUNT - 1; k++) {
+                if (!((i | j | k) & 1) || lut_flag_around(flags, i, j, k, false)) {
+                    continue;
+                }
+                const int32_t lab[3] = {
+                    EPI_LUT_L_LO + i * (EPI_LUT_L_STEP / 2),
+                    EPI_LUT_A_LO + j * (EPI_LUT_AB_STEP / 2),
+                    EPI_LUT_B_LO + k * (EPI_LUT_AB_STEP / 2)
+                };
+                int32_t ti[3], te[3];
+                double li[3], le[3];
+                epi_colour_lut_interp(t, lab, ti);
+                epi_colour_target(t, lab, te);
+                bool far = !lut_lab(&c, ti, li) || !lut_lab(&c, te, le);
+                if (!far) {
+                    const double d = (li[0] - le[0]) * (li[0] - le[0]) + (li[1] - le[1]) * (li[1] - le[1]) +
+                        (li[2] - le[2]) * (li[2] - le[2]);
+                    far = !(d <= limit);
+                }
+                if (far) {
+                    lut_flag_around(flags, i, j, k, true);
+                }
+            }
+        }
+        if (!progress_step(progress)) {
+            return EPI_ERR_CANCELLED;
+        }
+    }
+    return EPI_OK;
+}
+
 /*
  * Derives the colour tables of n inks (at most 16) from their measured colours,
  * the neutral-cast table from knot_count knots and the cast field from field, if
- * not NULL (valid_config's rules). *t
- * must be zeroed; everything but the detail kernel is written. Returns EPI_OK;
+ * not NULL (valid_config's rules), and the colour lookup table into lut_nodes and
+ * lut_flags. *t must be zeroed; everything but the detail kernel is written. Returns EPI_OK;
  * EPI_ERR_INVALID_ARG if the inks can't make a panel, with a short static reason in
  * *why; or EPI_ERR_CANCELLED if progress (optional) returned false. *t is unspecified
  * after an error.
@@ -564,10 +718,13 @@ static epi_err_t epi_colour_tables_derive(
     size_t knot_count,
     const epi_cast_field_t* field,
     epi_colour_tables_t* t,
+    int16_t* lut_nodes,
+    uint8_t* lut_flags,
     const char** why,
-    epi_progress_fn_t progress,
+    epi_progress_fn_t progress_fn,
     void* progress_ctx
 ) {
+    progress_t progress = {progress_fn, progress_ctx, 0};
     neutral_table(knots, knot_count, t);
     if (field != NULL) {
         t->has_cast_field = 1;
@@ -639,7 +796,11 @@ static epi_err_t epi_colour_tables_derive(
     if (!epi_midtone_monotone(t->lstar_min)) {
         return reject(why, "darkest neutral L* is too light for the tone curve");
     }
-    return cusp_table(&h, w, lmin, lmax, t, why, progress, progress_ctx);
+    const epi_err_t cusp_err = cusp_table(&h, w, lmin, lmax, t, why, &progress);
+    if (cusp_err != EPI_OK) {
+        return cusp_err;
+    }
+    return lut_build(t, lut_nodes, lut_flags, &progress);
 }
 
 /* The structure of cfg; epi_colour_tables_derive judges the inks themselves.
@@ -738,7 +899,17 @@ epi_err_t epi_colour_panel_init(
     epi_colour_tables_t* t = &s->tables;
     const char* why;
     const epi_err_t err = epi_colour_tables_derive(
-        s->inks, n, cfg->neutral, cfg->neutral_count, cfg->cast_field, t, &why, cfg->progress, cfg->progress_ctx
+        s->inks,
+        n,
+        cfg->neutral,
+        cfg->neutral_count,
+        cfg->cast_field,
+        t,
+        s->lut_nodes,
+        s->lut_flags,
+        &why,
+        cfg->progress,
+        cfg->progress_ctx
     );
     if (err != EPI_OK) {
         if (err == EPI_ERR_INVALID_ARG && reason != NULL) {

@@ -46,8 +46,8 @@ trap: vibrance 0 removes colour (1 is off).
 
 The EL133UF1's calibration includes a colour correction: without it, mixed
 colours come out slightly yellow, most visibly blues, greens, skies and skin.
-It adds about a quarter to the conversion time, more on very saturated photos.
-Set `epi_config_t`'s `skip_colour_correction` to convert without it.
+The panel includes a 3D lookup table of corrected colours. Most pixels' colours
+are looked up in it, so the correction adds little to the conversion time.
 
 A panel's grey levels depend on how it is driven, so a different waveform,
 frame rate, voltage, LUT or driver needs its own calibration.
@@ -280,11 +280,10 @@ Typical figures:
 Converting a 1600x1200 image to a 1200x1600 colour frame with Lanczos3 takes
 about 0.7 s natively on an Apple silicon laptop and about 1 s as WebAssembly
 under Node. On a 240 MHz ESP32-S3 a photo already at panel size takes about
-59 s, or about 47 s with `skip_colour_correction`, and an 800x480 grey frame
-takes 3.7 s. Colour times vary with the image:
-colours the panel can't show need a search, so a very saturated photo takes
-longer, up to about twice as long, and the colour correction adds most to
-those.
+59 s, and an 800x480 grey frame takes 3.7 s. Colour times vary with the image.
+Most pixels' colours are looked up in the panel's 3D lookup table. Colours
+outside the table, or in cells where its interpolation is not accurate enough,
+are computed in full, with a search for the colours the panel can't show.
 
 ### Untrusted images
 

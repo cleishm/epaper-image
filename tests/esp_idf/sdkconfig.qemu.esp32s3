@@ -1,0 +1,4 @@
+# esp32s3 QEMU builds only (applied on top of sdkconfig.qemu). Adds PSRAM,
+# which QEMU emulates, to the heap, so the tests that build a colour panel from
+# inks run (see README.md).
+CONFIG_SPIRAM=y

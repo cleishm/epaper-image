@@ -26,8 +26,11 @@ It writes:
   written by hand.
 - `src/panels/<panel>.c`: an `epi_colour_tables_t`
   (`src/epi_panel_tables.h` gives each field's Q format), the cast field's
-  offsets as a `static const int16_t` array the tables point at, and the public
-  `epi_panel_<panel>`.
+  offsets as a `static const int16_t` array the tables point at, the 3D colour
+  lookup table as two more arrays, and the public `epi_panel_<panel>`. The
+  lookup table's arrays are its nodes (`int16_t`) and its cell flags (`uint8_t`;
+  see docs/design.md "Colour lookup table"). They make up most of the file:
+  about 300 KB of const data for any colour panel.
 - With a grey panel and its measured levels (`panelgen gdey075t7 --levels
   …`), `src/panels/<glass>.c` with one grey calibration per mode. See
   [Grey calibrations](#grey-calibrations).
@@ -75,7 +78,8 @@ Generation stops with the panel and the reason, and exits with status 2, if:
 Any other failure, such as the compiled `colour_tables` crashing, is a bug in the
 generator and ends in a traceback. The tables' properties are tested with the
 library: `test_colour_panel_el133uf1` (`tests/test_colour_panel.c`) requires every
-field of the generated panel to equal what `epi_colour_panel_init` builds.
+field of the generated panel, including the lookup table's nodes and flags, to
+equal what `epi_colour_panel_init` builds.
 
 ## Grey calibrations
 

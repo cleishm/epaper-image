@@ -555,6 +555,135 @@ cast_field(const epi_colour_tables_t* t, const int32_t c0[3], int32_t lab[3], in
     return gamut_map(t, tl, xyz, m, hint);
 }
 
+/*
+ * Applies the neutral cast, the cast field (if the panel has one), S5 and S6 to S4's colour lab, and writes the target
+ * in linear sRGB, unclamped. The result depends only on lab and the panel; hint only orders the face tests. On return
+ * lab is the CIELAB of the final gamut map's input, and xyz is its in-hull result. Returns whether that input was
+ * outside the hull.
+ */
+static EPI_ALWAYS_INLINE int
+colour_target(const epi_colour_tables_t* t, int32_t lab[3], int32_t xyz[3], int32_t target[3], unsigned* hint) {
+    int moved;
+    if (t->has_cast_field) {
+        int32_t c0[3];
+        copy3(c0, lab);
+        moved = cast_field(t, c0, lab, xyz, hint);
+    } else {
+        int32_t m[3];
+        neutral_cast(t, lab);
+        moved = gamut_map(t, lab, xyz, m, hint);
+    }
+    epi_mat3_q16(t->xyz_to_lin, xyz, target);
+    return moved;
+}
+
+void epi_colour_target(const epi_colour_tables_t* t, const int32_t lab[3], int32_t target[3]) {
+    int32_t l[3], xyz[3];
+    unsigned hint = 0;
+    copy3(l, lab);
+    colour_target(t, l, xyz, target, &hint);
+}
+
+/* ---- colour lookup table ------------------------------------------------ */
+
+/* Node strides in int16 entries. */
+#define LUT_DB 3
+#define LUT_DA (3 * EPI_LUT_B_COUNT)
+#define LUT_DL (3 * EPI_LUT_B_COUNT * EPI_LUT_A_COUNT)
+
+/* The cell on one axis that contains p, an offset (Q8) from the axis's first node, with 0 ≤ p ≤ (count − 1)·step.
+ * The last node is in the last cell. */
+static EPI_ALWAYS_INLINE int32_t lut_cell(int32_t p, int32_t step, int32_t count) {
+    const int32_t i = p / step;
+    return i > count - 2 ? count - 2 : i;
+}
+
+/* p's Q16 fraction of the way across cell i. */
+static EPI_ALWAYS_INLINE int32_t lut_fraction(int32_t p, int32_t i, int32_t step) {
+    return ((p - i * step) * EPI_Q16_ONE + step / 2) / step;
+}
+
+/* Tetrahedral interpolation (six tetrahedra about the cell's main diagonal) at offsets pl, pa, pb (Q8) from the first
+ * node, in cell il, ia, ib. The point must be inside the grid. The nodes' weights are differences of the sorted
+ * fractions, so the result is rounded once. */
+static EPI_ALWAYS_INLINE void lut_interp(
+    const int16_t* nodes,
+    int32_t pl,
+    int32_t pa,
+    int32_t pb,
+    int32_t il,
+    int32_t ia,
+    int32_t ib,
+    int32_t out[3]
+) {
+    const int32_t fl = lut_fraction(pl, il, EPI_LUT_L_STEP);
+    const int32_t fa = lut_fraction(pa, ia, EPI_LUT_AB_STEP);
+    const int32_t fb = lut_fraction(pb, ib, EPI_LUT_AB_STEP);
+    const int16_t* n = nodes + il * LUT_DL + ia * LUT_DA + ib * LUT_DB;
+    int32_t o1, o2, f1, f2, f3;
+    if (fl >= fa) {
+        if (fa >= fb) {
+            o1 = LUT_DL, o2 = LUT_DL + LUT_DA, f1 = fl, f2 = fa, f3 = fb;
+        } else if (fl >= fb) {
+            o1 = LUT_DL, o2 = LUT_DL + LUT_DB, f1 = fl, f2 = fb, f3 = fa;
+        } else {
+            o1 = LUT_DB, o2 = LUT_DL + LUT_DB, f1 = fb, f2 = fl, f3 = fa;
+        }
+    } else {
+        if (fb >= fa) {
+            o1 = LUT_DB, o2 = LUT_DA + LUT_DB, f1 = fb, f2 = fa, f3 = fl;
+        } else if (fb >= fl) {
+            o1 = LUT_DA, o2 = LUT_DA + LUT_DB, f1 = fa, f2 = fb, f3 = fl;
+        } else {
+            o1 = LUT_DA, o2 = LUT_DL + LUT_DA, f1 = fa, f2 = fl, f3 = fb;
+        }
+    }
+    const int32_t o3 = LUT_DL + LUT_DA + LUT_DB;
+    for (int c = 0; c < 3; c++) {
+        /* The bias cancels in the differences and is added back once. */
+        const int32_t c0 = n[c], c1 = n[o1 + c], c2 = n[o2 + c], c3 = n[o3 + c];
+        const int64_t s = (int64_t)f1 * (c1 - c0) + (int64_t)f2 * (c2 - c1) + (int64_t)f3 * (c3 - c2);
+        out[c] = c0 + 32768 + (int32_t)epi_round_shift(s, 16);
+    }
+}
+
+void epi_colour_lut_interp(const epi_colour_tables_t* t, const int32_t lab[3], int32_t target[3]) {
+    const int32_t pl = lab[0] - EPI_LUT_L_LO, pa = lab[1] - EPI_LUT_A_LO, pb = lab[2] - EPI_LUT_B_LO;
+    lut_interp(
+        t->lut_nodes,
+        pl,
+        pa,
+        pb,
+        lut_cell(pl, EPI_LUT_L_STEP, EPI_LUT_L_COUNT),
+        lut_cell(pa, EPI_LUT_AB_STEP, EPI_LUT_A_COUNT),
+        lut_cell(pb, EPI_LUT_AB_STEP, EPI_LUT_B_COUNT),
+        target
+    );
+}
+
+/* Looks up the target of an S4 colour lab in the table (design.md "Colour lookup table"). Returns 1, or 0 if the
+ * colour is outside the grid or in a flagged cell (where interpolation is too far from the exact result). Such a
+ * colour needs the exact path, colour_target. L* above 100 is looked up at 100. */
+static EPI_ALWAYS_INLINE int lut_target(const epi_colour_tables_t* t, const int32_t lab[3], int32_t target[3]) {
+    int32_t pl = lab[0] - EPI_LUT_L_LO;
+    const int32_t pa = lab[1] - EPI_LUT_A_LO, pb = lab[2] - EPI_LUT_B_LO;
+    if (pl < 0 || pa < 0 || pa > EPI_LUT_A_HI - EPI_LUT_A_LO || pb < 0 || pb > EPI_LUT_B_HI - EPI_LUT_B_LO) {
+        return 0;
+    }
+    if (pl > EPI_LUT_L_HI - EPI_LUT_L_LO) {
+        pl = EPI_LUT_L_HI - EPI_LUT_L_LO;
+    }
+    const int32_t il = lut_cell(pl, EPI_LUT_L_STEP, EPI_LUT_L_COUNT);
+    const int32_t ia = lut_cell(pa, EPI_LUT_AB_STEP, EPI_LUT_A_COUNT);
+    const int32_t ib = lut_cell(pb, EPI_LUT_AB_STEP, EPI_LUT_B_COUNT);
+    const uint32_t cell = ((uint32_t)il * (EPI_LUT_A_COUNT - 1) + (uint32_t)ia) * (EPI_LUT_B_COUNT - 1) + (uint32_t)ib;
+    if (t->lut_flags[cell >> 3] & (1u << (cell & 7))) {
+        return 0;
+    }
+    lut_interp(t->lut_nodes, pl, pa, pb, il, ia, ib, target);
+    return 1;
+}
+
 /* ---- init (double; + − × ÷ and epi_cbrt_d only) ------------------------- */
 
 #define D_DELTA (6.0 / 29.0)
@@ -874,25 +1003,19 @@ static EPI_ALWAYS_INLINE void intent_pixel(
         copy3(e4->lab, lab);
     }
 
-    /* Neutral cast and S5 */
-    int moved;
-    if (t->has_cast_field && !ctx->skip_cast_field) {
-        int32_t c0[3];
-        copy3(c0, lab);
-        moved = cast_field(t, c0, lab, xyz, hint);
-    } else {
-        int32_t m[3];
-        neutral_cast(t, lab);
-        moved = gamut_map(t, lab, xyz, m, hint);
-    }
+    /* The target is the table's, or else the exact path's. The intermediates in st always come from the exact path. */
     if (st != NULL) {
+        int32_t exact[3];
+        const int via_table = lut_target(t, lab, target);
+        st->moved = (uint8_t)colour_target(t, lab, xyz, exact, hint);
         copy3(st->lab_neutral, lab);
-        st->moved = (uint8_t)moved;
         copy3(st->xyz, xyz);
+        if (!via_table) {
+            copy3(target, exact);
+        }
+    } else if (!lut_target(t, lab, target)) {
+        colour_target(t, lab, xyz, target, hint);
     }
-
-    /* S6: target linear sRGB, unclamped. */
-    epi_mat3_q16(t->xyz_to_lin, xyz, target);
     if (e4 != NULL) {
         copy3(e4->target, target);
         e4->valid = 1;

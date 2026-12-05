@@ -6,10 +6,15 @@ follows [semantic versioning](https://semver.org/).
 ## v0.8.0
 
 Makes conversion faster, most of all in a browser running the library as
-WebAssembly without a JIT, at the cost of a larger default workspace for colour
-panels.
+WebAssembly without a JIT. Each colour panel now includes a 3D lookup table, and
+most pixels' colours are looked up in it. The cost is slightly different
+colours, larger panels and a larger default workspace.
 
-**Panel output:** unchanged.
+**Panel output:** colour panels change slightly. For most pixels, the result of
+the panel's colour correction and gamut mapping is now interpolated from the
+lookup table. On four photographs under Default, this moves the target colour
+by 0.24 ΔE76 on average and by 3.3 at most. Greys move by at most 0.25, and
+near-greys are about 0.13 b\* bluer. Grey panels are unchanged.
 
 **Memory:** a colour panel's converter workspace is about a quarter larger by
 default: the EL133UF1's grows from 195 KB to 243 KB at 1200 wide, and from
@@ -17,6 +22,10 @@ default: the EL133UF1's grows from 195 KB to 243 KB at 1200 wide, and from
 size, so code that allocates what it returns needs no change, but a heap or
 PSRAM budget sized for v0.7.0 may no longer fit. Set `epi_config_t.low_memory`
 to stay within about 2 KB of v0.7.0's size. Grey panels are unchanged.
+
+The lookup table is 301 KB. A generated panel such as the EL133UF1 includes it
+as const data. For a panel built from inks, `epi_colour_panel_size()` grows by
+the same amount, and the panel takes longer to build.
 
 ### Added
 
@@ -32,12 +41,23 @@ new member.
 
 ### Changed
 
-- With the WebAssembly JITs off, a colour frame takes 33 to 43% less time than
-  in v0.7.0. Repeated colours reuse earlier work, the per-pixel maths is
-  inlined, the blurs compute four outputs at a time and the cast field's gamut
-  search stops earlier.
+- With the WebAssembly JITs off, a colour frame takes 53 to 76% less time than
+  in v0.7.0. Most pixels' colours are looked up in the lookup table. The
+  colour correction and gamut mapping are computed in full only for colours
+  outside the table's grid, or in cells where interpolation would be too far
+  from the full calculation. Repeated colours reuse earlier work, the
+  per-pixel maths is inlined, the blurs compute four outputs at a time and the
+  cast field's gamut search stops earlier.
 - The colour converter's workspace holds the kept L\*src rows and about 2 KB of
   per-row colour caches (see **Memory** above).
+- `epi_colour_panel_init()` builds the lookup table and reports that work
+  through the progress callback, so the callback's total is larger.
+
+### Removed
+
+- `epi_config_t.skip_colour_correction`. It saved the time the colour
+  correction took, and the lookup table now removes that time. The correction
+  always applies.
 
 ## v0.7.0
 

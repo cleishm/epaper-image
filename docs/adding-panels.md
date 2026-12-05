@@ -216,14 +216,16 @@ const epi_panel_t* make_panel(void) {
 }
 ```
 
-Use the result like a built-in panel, in `epi_config_t.panel`. Its storage must
-outlive the panel and every converter using it. It includes Default, Soft, Deep and
-Bright presets.
+Use the result like a built-in panel, in `epi_config_t.panel`. Its storage, about
+300 KB, must outlive the panel and every converter using it. It includes Default,
+Soft, Deep and Bright presets.
 
 Init runs about 400,000 in-gamut tests in double, each asking whether a colour
-lies inside the convex hull of the inks. On a chip without a double-precision FPU,
-that blocks for seconds (about 6 s on a 240 MHz ESP32-S3), so call it once at
-startup, or generate a built-in panel instead.
+lies inside the convex hull of the inks. It then builds a 3D lookup table of the
+panel's colours, with about 370,000 evaluations of the colour stages, each with a
+colour difference in double. On a chip without a double-precision FPU, init
+blocks for seconds (the in-gamut tests alone take about 6 s on a 240 MHz
+ESP32-S3), so call it once at startup, or generate a built-in panel instead.
 
 For a target where the block matters, set `progress` in the config. Init calls it
 regularly, with how much is done and the total, and returns `EPI_ERR_CANCELLED` if

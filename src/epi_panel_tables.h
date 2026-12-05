@@ -44,6 +44,52 @@
  */
 #define EPI_CUSP_MARGIN_Q8 128
 
+/*
+ * The colour lookup table, a 3D table (docs/design.md, "Colour lookup table").
+ * Every colour panel uses the same grid over ink-relative CIELAB (Q8), with L*
+ * outermost, then a*, then b*. Each node stores epi_colour_target of its colour,
+ * in linear sRGB Q16 biased by −32768 in int16. Each cell between nodes has one
+ * flag bit. The bit is set when the table's interpolation at the cell's centre, a
+ * face centre or an edge midpoint is more than EPI_LUT_FLAG_DE (ΔE76,
+ * ink-relative CIELAB) from epi_colour_target there. Colours in a flagged cell
+ * are computed with epi_colour_target instead.
+ */
+#define EPI_LUT_L_LO (10 * 256)
+#define EPI_LUT_L_HI (100 * 256)
+#define EPI_LUT_L_STEP 320 /* 1.25 L* */
+#define EPI_LUT_A_LO (-32 * 256)
+#define EPI_LUT_A_HI (72 * 256)
+#define EPI_LUT_B_LO (-36 * 256)
+#define EPI_LUT_B_HI (60 * 256)
+#define EPI_LUT_AB_STEP (4 * 256)
+#define EPI_LUT_FLAG_DE 2.0
+
+#define EPI_LUT_L_COUNT ((EPI_LUT_L_HI - EPI_LUT_L_LO) / EPI_LUT_L_STEP + 1)
+#define EPI_LUT_A_COUNT ((EPI_LUT_A_HI - EPI_LUT_A_LO) / EPI_LUT_AB_STEP + 1)
+#define EPI_LUT_B_COUNT ((EPI_LUT_B_HI - EPI_LUT_B_LO) / EPI_LUT_AB_STEP + 1)
+#define EPI_LUT_NODES (EPI_LUT_L_COUNT * EPI_LUT_A_COUNT * EPI_LUT_B_COUNT)
+#define EPI_LUT_CELLS ((EPI_LUT_L_COUNT - 1) * (EPI_LUT_A_COUNT - 1) * (EPI_LUT_B_COUNT - 1))
+#define EPI_LUT_FLAG_BYTES ((EPI_LUT_CELLS + 7) / 8)
+
+/* The grid spans whole cells, a* = b* = 0 and L* = 100 are on nodes, and the flags' sample points are at whole Q8
+ * half-steps. */
+_Static_assert(
+    (EPI_LUT_L_HI - EPI_LUT_L_LO) % EPI_LUT_L_STEP == 0 && (EPI_LUT_A_HI - EPI_LUT_A_LO) % EPI_LUT_AB_STEP == 0 &&
+        (EPI_LUT_B_HI - EPI_LUT_B_LO) % EPI_LUT_AB_STEP == 0,
+    "the colour table's box is whole cells"
+);
+_Static_assert(
+    EPI_LUT_A_LO % EPI_LUT_AB_STEP == 0 && EPI_LUT_B_LO % EPI_LUT_AB_STEP == 0 && EPI_LUT_A_LO < 0 &&
+        EPI_LUT_B_LO < 0 && EPI_LUT_A_HI > 0 && EPI_LUT_B_HI > 0 && EPI_LUT_L_HI == 100 * 256,
+    "the grey axis and white are nodes"
+);
+_Static_assert(EPI_LUT_L_STEP % 2 == 0 && EPI_LUT_AB_STEP % 2 == 0, "half-steps are whole Q8");
+
+/* Steps epi_colour_panel_init reports to its progress callback: each hue of the
+ * cusp search, then each L* plane of the colour table's nodes and of its flags'
+ * sample points. */
+#define EPI_COLOUR_PROGRESS_TOTAL (360 + EPI_LUT_L_COUNT + 2 * EPI_LUT_L_COUNT - 1)
+
 enum {
     EPI_PANEL_COLOUR = 0,
     EPI_PANEL_GREY = 1,
@@ -87,6 +133,12 @@ typedef struct {
      * config's array, not a copy. Unused unless has_cast_field. */
     uint8_t has_cast_field;
     epi_cast_field_t cast_field;
+    /* The colour lookup table (above), which every colour panel has. lut_nodes
+     * has EPI_LUT_NODES nodes of three channels. lut_flags has EPI_LUT_FLAG_BYTES
+     * bytes, with cell i in bit i % 8 of byte i / 8; cells are numbered in the
+     * same order as the nodes. */
+    const int16_t* lut_nodes;
+    const uint8_t* lut_flags;
 } epi_colour_tables_t;
 
 /* Grey panels (built by epi_grey_panel_init, src/epi_grey_panel.c, or generated). */

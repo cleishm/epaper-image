@@ -1,5 +1,11 @@
 # The test sources are the host suite's own files, compiled in place.
 set(T "${CMAKE_CURRENT_LIST_DIR}/../..")
+# esp32s3 can add PSRAM to the heap (sdkconfig.qemu.esp32s3 turns it on under
+# QEMU). Its option exists only when esp_psram is in the build.
+set(psram)
+if(IDF_TARGET STREQUAL "esp32s3")
+    set(psram esp_psram)
+endif()
 idf_component_register(
     SRCS "app_main.c"
          "${T}/test_list.c"
@@ -16,7 +22,7 @@ idf_component_register(
          "${T}/test_preview.c"
          "${T}/test_schedule.c"
     PRIV_INCLUDE_DIRS "${T}" "${T}/../src"
-    PRIV_REQUIRES epaper-image unity esp_timer
+    PRIV_REQUIRES epaper-image unity esp_timer ${psram}
 )
 # Same FP flags as the host test build. The 2^31-iteration exhaustive cbrt
 # test is skipped (it would take hours emulated).
@@ -26,4 +32,10 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE EPI_TEST_EXHAUSTIVE=0)
 # converter's default workspace beside the golden tests' images.
 if(IDF_TARGET STREQUAL "esp32")
     target_compile_definitions(${COMPONENT_LIB} PRIVATE EPI_TEST_LOW_MEMORY=1)
+endif()
+# Without PSRAM the heap is too small for a colour panel built from inks (about
+# 300 KB), so its tests are ignored. This is the case on esp32 and esp32c3,
+# and on esp32s3 hardware.
+if(NOT CONFIG_SPIRAM)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE EPI_TEST_INK_COLOUR_PANELS=0)
 endif()

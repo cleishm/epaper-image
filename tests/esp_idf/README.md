@@ -17,10 +17,16 @@ Differences from the host build:
   a release build of the library).
 - `-O2` (`CONFIG_COMPILER_OPTIMIZATION_PERF`), full newlib printf, 64-bit
   Unity assertions, no task watchdog, 32 KB main task stack.
+- `EPI_TEST_INK_COLOUR_PANELS=0` without PSRAM (esp32, esp32c3, and esp32s3
+  hardware builds). The heap is too small for a colour panel built from inks
+  (about 300 KB), so the tests that build one are ignored. These are
+  `test_colour_panel_*` except the presets and cusp margin tests, and
+  `test_panel_id_init_colour`. The `fingerprint colour tables` line is not
+  printed. On esp32s3, QEMU emulates PSRAM, `sdkconfig.qemu.esp32s3` adds it to
+  the heap, and these tests run.
 
 Expect the same output as the host for every determinism check: the nine
-`fingerprint <name> 0x...` lines (test_math), the `fingerprint colour tables` line
-(test_colour_panel), the `intent fingerprint` line,
+`fingerprint <name> 0x...` lines (test_math), the `intent fingerprint` line,
 and PASS for `test_converter_goldens`, `test_grey_goldens` and
 `test_resampler_goldens` (these print hashes only on mismatch). The
 `differs from libm` / `differ` counts in the cbrt_d, sqrt_d, exp_d and sin tests

@@ -227,8 +227,7 @@ typedef union {
 } storage_t;
 
 /* One storage for the test, on the heap (the ESP32 test app has no DRAM to
- * spare for .bss): two grey panels in its halves, then one colour panel in the
- * whole. */
+ * spare for .bss), for two grey panels in its halves. */
 static storage_t* st;
 #define HALF (sizeof st->bytes / 2)
 
@@ -255,19 +254,26 @@ void test_panel_id_init(void) {
     /* Re-init from the panel's own levels, in the same storage. */
     gc.levels = p->inks;
     TEST_ASSERT_EQUAL_UINT8_ARRAY(want, grey(1, &gc)->id, sizeof want);
+    free(st);
+    st = NULL;
+}
 
-    /* A colour panel from the EL133UF1's inks, without its size or knots. */
+/* A colour panel from the EL133UF1's inks, without its size or knots. */
+void test_panel_id_init_colour(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     const epi_panel_t* el = &epi_panel_el133uf1;
     epi_colour_panel_config_t cc = {
         "C", 640, 480, el->inks, el->ink_count, el->detail_sigma, NULL, NULL, knots2, 2, NULL
     };
+    const size_t size = epi_colour_panel_size(&cc);
+    void* storage = xmalloc(size);
     const epi_panel_t* q = NULL;
-    TEST_ASSERT_EQUAL_INT(EPI_OK, epi_colour_panel_init(&cc, st->bytes, sizeof st->bytes, &q, NULL));
+    TEST_ASSERT_EQUAL_INT(EPI_OK, epi_colour_panel_init(&cc, storage, size, &q, NULL));
+    uint8_t want[EPI_PANEL_ID_LEN];
     epi_panel_id(want, EPI_PANEL_COLOUR, 640, 480, el->inks, el->ink_count, el->detail_sigma, knots2, 2, NULL);
     TEST_ASSERT_EQUAL_UINT8_ARRAY(want, q->id, sizeof want);
     TEST_ASSERT_FALSE(memcmp(el->id, q->id, sizeof want) == 0);
-    free(st);
-    st = NULL;
+    free(storage);
 }
 
 /* The ID of a field far larger than a SHA-256 block is the hash of the

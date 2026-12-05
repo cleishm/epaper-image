@@ -258,6 +258,8 @@ void test_converter_corrupt_tables(void) {
     COLOUR_CASE(col, true, t.lstar_max = 100 * 256);
     COLOUR_CASE(col, false, t.lstar_max = 100 * 256 + 1);
     COLOUR_CASE(col, true, t.black_xyz[1] = 0);
+    COLOUR_CASE(col, false, t.lut_nodes = NULL);
+    COLOUR_CASE(col, false, t.lut_flags = NULL);
     COLOUR_CASE(col, false, t.black_xyz[1] = -1);
     COLOUR_CASE(col, false, t.black_xyz[1] = t.white_xyz[1]);
     for (int i = 0; i < 3; i++) {
@@ -596,30 +598,31 @@ void test_converter_drain_violation(void) {
 #define GOLDEN_H 119
 static const uint64_t goldens[4][4] = {
     /* gradient */
-    {UINT64_C(0xe1a8c0040df54013),
-     UINT64_C(0x1de09a58146001b6),
-     UINT64_C(0xa6c23cc9c32c329e),
-     UINT64_C(0x961326d8b7215c55)},
+    {UINT64_C(0xdf38c987d362c71c),
+     UINT64_C(0x12a9c74062c6dc86),
+     UINT64_C(0x96623c72e8d4dab5),
+     UINT64_C(0xb452b54c1bdc0b7c)},
     /* hue ramp */
-    {UINT64_C(0x2a0e8b25d3b39898),
-     UINT64_C(0xf66276998ba0c8ce),
-     UINT64_C(0xc4eb75eae69b6a87),
-     UINT64_C(0x80f5a5ad79d33cbf)},
+    {UINT64_C(0xaceea9a2c13912fc),
+     UINT64_C(0x21ff59c26648faea),
+     UINT64_C(0xc99d474947c8ebc6),
+     UINT64_C(0x261e060d5a7bd2e8)},
     /* noise */
-    {UINT64_C(0x85ea669ea105907a),
-     UINT64_C(0xdcb946987c26db7b),
-     UINT64_C(0x070b92c56dce5e57),
-     UINT64_C(0xdeae46d12f30fe79)},
+    {UINT64_C(0xe70daf3e738568c6),
+     UINT64_C(0xde89e15a41b7fbff),
+     UINT64_C(0x4c12cbace236076b),
+     UINT64_C(0x30e4e7401e4fc957)},
     /* page */
-    {UINT64_C(0x6b8fb336aaf4a1b4),
-     UINT64_C(0x70d8c82189cba1b5),
-     UINT64_C(0x3ea79ade10084607),
-     UINT64_C(0xb9a413f25de60252)},
+    {UINT64_C(0x006774c9869b4045),
+     UINT64_C(0xa75dd969e94ec5f4),
+     UINT64_C(0xac9aa3ea12cd884d),
+     UINT64_C(0xd462ef1c95b82bea)},
 };
 
 /* The same with the panel's neutral cast and cast field cleared (has_neutral and
- * has_cast_field 0): the output of a panel without them, which the stages must
- * leave bit for bit. */
+ * has_cast_field 0), and with every pixel on the exact path (the full
+ * calculation, not the colour lookup table). This is the output of a panel
+ * without them, which the stages must leave bit for bit. */
 static const uint64_t goldens_without_calibration[4][4] = {
     /* gradient */
     {UINT64_C(0x1e1ee32fa0c19a3b),
@@ -698,46 +701,18 @@ void test_converter_goldens(void) {
     check_goldens(panel(), goldens);
 }
 
+/* Without the neutral cast and the cast field. Every pixel uses the exact path, because the colour lookup table is
+ * computed from the calibrated stages. */
 void test_converter_goldens_without_calibration(void) {
     epi_colour_tables_t off = *epi_colour_tables(panel()->tables);
     TEST_ASSERT_EQUAL_UINT8(1, off.has_neutral);
     TEST_ASSERT_EQUAL_UINT8(1, off.has_cast_field);
     off.has_neutral = 0;
     off.has_cast_field = 0;
+    off.lut_flags = all_flagged();
     epi_panel_t p = *panel();
     p.tables = &off.base;
     check_goldens(&p, goldens_without_calibration);
-}
-
-/* skip_colour_correction gives the output of the same panel without its cast
- * field, and that is not the output with it. */
-void test_converter_skip_colour_correction(void) {
-    epi_colour_tables_t off = *epi_colour_tables(panel()->tables);
-    TEST_ASSERT_EQUAL_UINT8(1, off.has_cast_field);
-    off.has_cast_field = 0;
-    epi_panel_t p = *panel();
-    p.tables = &off.base;
-
-    const size_t n = (size_t)GOLDEN_W * GOLDEN_H;
-    epi_rgb_t* img = xmalloc(n * sizeof *img);
-    uint8_t* out = xmalloc(n);
-    int differs = 0;
-    for (int i = 0; i < 4; i++) {
-        fill_golden(img, i);
-        epi_config_t cfg = config(panel(), GOLDEN_W, GOLDEN_H);
-        TEST_ASSERT_EQUAL_INT(GOLDEN_H, run_converter(&cfg, img, out, NULL));
-        const uint64_t with = fnv1a64(out, n);
-        cfg.skip_colour_correction = true;
-        TEST_ASSERT_EQUAL_INT(GOLDEN_H, run_converter(&cfg, img, out, NULL));
-        const uint64_t skipped = fnv1a64(out, n);
-        epi_config_t plain = config(&p, GOLDEN_W, GOLDEN_H);
-        TEST_ASSERT_EQUAL_INT(GOLDEN_H, run_converter(&plain, img, out, NULL));
-        TEST_ASSERT_TRUE(fnv1a64(out, n) == skipped);
-        differs |= with != skipped;
-    }
-    TEST_ASSERT_TRUE(differs);
-    free(out);
-    free(img);
 }
 
 static const epi_panel_t* const builtin_panels[] =
@@ -966,10 +941,10 @@ void test_converter_undithered_one_pop_kind(void) {
  */
 static const uint64_t undithered_goldens[3][4] = {
     /* EL133UF1: gradient, hue ramp, noise, page */
-    {UINT64_C(0x8fde444a205338e9),
-     UINT64_C(0x234106b457a7ca09),
-     UINT64_C(0x6277a591029c7ce5),
-     UINT64_C(0x26c728eb21e768bb)},
+    {UINT64_C(0xe5da43d83a98b643),
+     UINT64_C(0x18ef2da2f17bcee9),
+     UINT64_C(0xd8a62fa528395064),
+     UINT64_C(0x7633d7579992a56f)},
     /* GDEY075T7 mono */
     {UINT64_C(0xb085022e56b99ed6),
      UINT64_C(0xafdf4f77db8abdb0),
