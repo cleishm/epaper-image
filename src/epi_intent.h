@@ -43,6 +43,11 @@ typedef struct {
  * (tables_valid, epi_converter.c). */
 epi_err_t epi_intent_init(epi_intent_ctx_t* ctx, const epi_panel_tables_t* tables, const epi_intent_t* intent);
 
+/* Computes the target of an S4 colour lab (CIELAB Q8) with the neutral cast,
+ * cast field, S5 and S6. The target is linear sRGB Q16, unclamped. It depends
+ * only on lab and the panel. */
+void epi_colour_target(const epi_colour_tables_t* t, const int32_t lab[3], int32_t target[3]);
+
 /* S1: L*src (Q8) of each pixel. */
 void epi_intent_lstar_row(const epi_rgb_t* src, int16_t* lstar_q8, uint16_t width);
 
