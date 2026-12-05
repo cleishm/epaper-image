@@ -149,6 +149,20 @@ static inline void fill_hue_ramp(epi_rgb_t* img, int w, int h) {
 #define EPI_TEST_LOW_MEMORY 0
 #endif
 
+/* Flags with every cell of the colour lookup table set, on the heap (the ESP32
+ * test app has no DRAM to spare for .bss), allocated once. A copy of a panel's
+ * tables that points at them uses the exact path (the full calculation) for
+ * every pixel. A test can then change the stages the table is computed from,
+ * such as the neutral cast or the cast field, and see the change. */
+static inline const uint8_t* all_flagged(void) {
+    static uint8_t* flags;
+    if (flags == NULL) {
+        flags = xmalloc(EPI_LUT_FLAG_BYTES);
+        memset(flags, 0xff, EPI_LUT_FLAG_BYTES);
+    }
+    return flags;
+}
+
 /* 0 where the heap is too small for a colour panel built from inks, which is
  * about 300 KB with its colour lookup table (the ESP-IDF test app without PSRAM).
  * The tests that build one are then ignored. Such targets use generated panels. */

@@ -591,24 +591,34 @@ void epi_colour_target(const epi_colour_tables_t* t, const int32_t lab[3], int32
 #define LUT_DA (3 * EPI_LUT_B_COUNT)
 #define LUT_DL (3 * EPI_LUT_B_COUNT * EPI_LUT_A_COUNT)
 
-/* The cell along one axis of p, an offset (Q8) from the axis's first node, 0 ≤ p ≤ (count − 1)·step, and in *fr its
- * Q16 fraction: the last node belongs to the last cell. */
-static EPI_ALWAYS_INLINE int32_t lut_cell(int32_t p, int32_t step, int32_t count, int32_t* fr) {
-    int32_t i = p / step;
-    if (i > count - 2) {
-        i = count - 2;
-    }
-    *fr = ((p - i * step) * EPI_Q16_ONE + step / 2) / step;
-    return i;
+/* The cell on one axis that contains p, an offset (Q8) from the axis's first node, with 0 ≤ p ≤ (count − 1)·step.
+ * The last node is in the last cell. */
+static EPI_ALWAYS_INLINE int32_t lut_cell(int32_t p, int32_t step, int32_t count) {
+    const int32_t i = p / step;
+    return i > count - 2 ? count - 2 : i;
+}
+
+/* p's Q16 fraction of the way across cell i. */
+static EPI_ALWAYS_INLINE int32_t lut_fraction(int32_t p, int32_t i, int32_t step) {
+    return ((p - i * step) * EPI_Q16_ONE + step / 2) / step;
 }
 
 /* Tetrahedral interpolation (six tetrahedra about the cell's main diagonal) at offsets pl, pa, pb (Q8) from the first
- * node, inside the grid: the nodes' weights are differences of the sorted fractions, so the result is rounded once. */
-static EPI_ALWAYS_INLINE void lut_interp(const int16_t* nodes, int32_t pl, int32_t pa, int32_t pb, int32_t out[3]) {
-    int32_t fl, fa, fb;
-    const int32_t il = lut_cell(pl, EPI_LUT_L_STEP, EPI_LUT_L_COUNT, &fl);
-    const int32_t ia = lut_cell(pa, EPI_LUT_AB_STEP, EPI_LUT_A_COUNT, &fa);
-    const int32_t ib = lut_cell(pb, EPI_LUT_AB_STEP, EPI_LUT_B_COUNT, &fb);
+ * node, in cell il, ia, ib. The point must be inside the grid. The nodes' weights are differences of the sorted
+ * fractions, so the result is rounded once. */
+static EPI_ALWAYS_INLINE void lut_interp(
+    const int16_t* nodes,
+    int32_t pl,
+    int32_t pa,
+    int32_t pb,
+    int32_t il,
+    int32_t ia,
+    int32_t ib,
+    int32_t out[3]
+) {
+    const int32_t fl = lut_fraction(pl, il, EPI_LUT_L_STEP);
+    const int32_t fa = lut_fraction(pa, ia, EPI_LUT_AB_STEP);
+    const int32_t fb = lut_fraction(pb, ib, EPI_LUT_AB_STEP);
     const int16_t* n = nodes + il * LUT_DL + ia * LUT_DA + ib * LUT_DB;
     int32_t o1, o2, f1, f2, f3;
     if (fl >= fa) {
@@ -638,7 +648,40 @@ static EPI_ALWAYS_INLINE void lut_interp(const int16_t* nodes, int32_t pl, int32
 }
 
 void epi_colour_lut_interp(const epi_colour_tables_t* t, const int32_t lab[3], int32_t target[3]) {
-    lut_interp(t->lut_nodes, lab[0] - EPI_LUT_L_LO, lab[1] - EPI_LUT_A_LO, lab[2] - EPI_LUT_B_LO, target);
+    const int32_t pl = lab[0] - EPI_LUT_L_LO, pa = lab[1] - EPI_LUT_A_LO, pb = lab[2] - EPI_LUT_B_LO;
+    lut_interp(
+        t->lut_nodes,
+        pl,
+        pa,
+        pb,
+        lut_cell(pl, EPI_LUT_L_STEP, EPI_LUT_L_COUNT),
+        lut_cell(pa, EPI_LUT_AB_STEP, EPI_LUT_A_COUNT),
+        lut_cell(pb, EPI_LUT_AB_STEP, EPI_LUT_B_COUNT),
+        target
+    );
+}
+
+/* Looks up the target of an S4 colour lab in the table (design.md "Colour lookup table"). Returns 1, or 0 if the
+ * colour is outside the grid or in a flagged cell (where interpolation is too far from the exact result). Such a
+ * colour needs the exact path, colour_target. L* above 100 is looked up at 100. */
+static EPI_ALWAYS_INLINE int lut_target(const epi_colour_tables_t* t, const int32_t lab[3], int32_t target[3]) {
+    int32_t pl = lab[0] - EPI_LUT_L_LO;
+    const int32_t pa = lab[1] - EPI_LUT_A_LO, pb = lab[2] - EPI_LUT_B_LO;
+    if (pl < 0 || pa < 0 || pa > EPI_LUT_A_HI - EPI_LUT_A_LO || pb < 0 || pb > EPI_LUT_B_HI - EPI_LUT_B_LO) {
+        return 0;
+    }
+    if (pl > EPI_LUT_L_HI - EPI_LUT_L_LO) {
+        pl = EPI_LUT_L_HI - EPI_LUT_L_LO;
+    }
+    const int32_t il = lut_cell(pl, EPI_LUT_L_STEP, EPI_LUT_L_COUNT);
+    const int32_t ia = lut_cell(pa, EPI_LUT_AB_STEP, EPI_LUT_A_COUNT);
+    const int32_t ib = lut_cell(pb, EPI_LUT_AB_STEP, EPI_LUT_B_COUNT);
+    const uint32_t cell = ((uint32_t)il * (EPI_LUT_A_COUNT - 1) + (uint32_t)ia) * (EPI_LUT_B_COUNT - 1) + (uint32_t)ib;
+    if (t->lut_flags[cell >> 3] & (1u << (cell & 7))) {
+        return 0;
+    }
+    lut_interp(t->lut_nodes, pl, pa, pb, il, ia, ib, target);
+    return 1;
 }
 
 /* ---- init (double; + − × ÷ and epi_cbrt_d only) ------------------------- */
@@ -960,11 +1003,18 @@ static EPI_ALWAYS_INLINE void intent_pixel(
         copy3(e4->lab, lab);
     }
 
-    const int moved = colour_target(t, lab, xyz, target, hint);
+    /* The target is the table's, or else the exact path's. The intermediates in st always come from the exact path. */
     if (st != NULL) {
+        int32_t exact[3];
+        const int via_table = lut_target(t, lab, target);
+        st->moved = (uint8_t)colour_target(t, lab, xyz, exact, hint);
         copy3(st->lab_neutral, lab);
-        st->moved = (uint8_t)moved;
         copy3(st->xyz, xyz);
+        if (!via_table) {
+            copy3(target, exact);
+        }
+    } else if (!lut_target(t, lab, target)) {
+        colour_target(t, lab, xyz, target, hint);
     }
     if (e4 != NULL) {
         copy3(e4->target, target);

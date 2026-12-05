@@ -63,10 +63,18 @@ static pixel_t run_pixel(const epi_intent_t* in, epi_rgb_t rgb) {
     return run_pixel_on(tables(), in, rgb);
 }
 
-/* The EL133UF1's tables without the cast field, and without the neutral cast too unless neutral. */
-static epi_colour_tables_t* cleared(int neutral) {
+/* The EL133UF1's tables with every cell of the colour lookup table flagged, so every pixel uses the exact path (the
+ * full calculation, epi_colour_target). The stages are as the panel has them. */
+static epi_colour_tables_t* exact(void) {
     epi_colour_tables_t* t = xmalloc(sizeof *t);
     *t = *colour_tables();
+    t->lut_flags = all_flagged();
+    return t;
+}
+
+/* exact()'s tables without the cast field, and without the neutral cast too unless neutral. */
+static epi_colour_tables_t* cleared(int neutral) {
+    epi_colour_tables_t* t = exact();
     TEST_ASSERT_EQUAL_UINT8(1, t->has_cast_field);
     t->has_cast_field = 0;
     t->has_neutral = (uint8_t)(neutral && t->has_neutral);
@@ -569,13 +577,14 @@ static int32_t between(int32_t x, int32_t a, int32_t b) {
 
 /* The cast field on colours whose S4 colour c0 is inside the hull, so that q = c0: a colour of C* 2 or less is
  * rendered as without the field; P = q + n(L*q) + g(q) inside the hull is the target's CIELAB exactly; and a P
- * outside gives the target without the field, or (where that one needed no move) a CIELAB between it and P. */
+ * outside gives the target without the field, or (where that one needed no move) a CIELAB between it and P. All on
+ * the exact path. */
 void test_intent_cast_field(void) {
-    const epi_colour_tables_t* t = colour_tables();
+    epi_colour_tables_t* t = exact();
     epi_colour_tables_t* none = cleared(0);
     epi_colour_tables_t* nofield = cleared(1);
     epi_intent_ctx_t* ctx = xmalloc(3 * sizeof *ctx);
-    TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx[0], tables(), preset(0)));
+    TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx[0], &t->base, preset(0)));
     TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx[1], &nofield->base, preset(0)));
     TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx[2], &none->base, preset(0)));
     int dead = 0, inside = 0, far = 0, soft = 0;
@@ -628,6 +637,7 @@ void test_intent_cast_field(void) {
     free(ctx);
     free(nofield);
     free(none);
+    free(t);
 }
 
 /* Vibrance at its maximum drives a* b* far out (through the linear branch
@@ -710,4 +720,63 @@ void test_intent_lut_grid(void) {
     TEST_ASSERT_EQUAL_INT32_ARRAY(want, node, 3);
     epi_colour_lut_interp(t, lab, interp);
     TEST_ASSERT_EQUAL_INT32_ARRAY(want, interp, 3);
+}
+
+/* A pixel's target is the table's interpolation, looked up at L* 100 for a colour above it. If the pixel's S4 colour
+ * is outside the grid or in a flagged cell, the target is epi_colour_target instead. Tested over sRGB colours, and
+ * over bases that put L* above 100. */
+void test_intent_lut_route(void) {
+    const epi_colour_tables_t* t = colour_tables();
+    epi_intent_ctx_t ctx;
+    TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx, tables(), preset(0)));
+    int table = 0, flagged = 0, outside = 0, above = 0;
+    for (int r = 0; r < 256; r += 15) {
+        for (int g = 0; g < 256; g += 15) {
+            for (int b = 0; b < 256; b += 15) {
+                const epi_rgb_t rgb = {(uint8_t)r, (uint8_t)g, (uint8_t)b};
+                int16_t ls;
+                epi_intent_lstar_row(&rgb, &ls, 1);
+                for (int k = 0; k < 2; k++) {
+                    const int32_t base = k ? ls - 40 * 256 : ls;
+                    int32_t target[3], want[3];
+                    epi_intent_stages_t st;
+                    epi_intent_pixel_stages(&ctx, &rgb, base, target, &st);
+                    int32_t lab[3] = {st.lab_colour[0], st.lab_colour[1], st.lab_colour[2]};
+                    above += lab[0] > 100 * 256;
+                    lab[0] = lab[0] > 100 * 256 ? 100 * 256 : lab[0];
+                    const int32_t pl = lab[0] - EPI_LUT_L_LO, pa = lab[1] - EPI_LUT_A_LO, pb = lab[2] - EPI_LUT_B_LO;
+                    const int in = pl >= 0 && pa >= 0 && pa <= EPI_LUT_A_HI - EPI_LUT_A_LO && pb >= 0 &&
+                        pb <= EPI_LUT_B_HI - EPI_LUT_B_LO;
+                    int flag = 0;
+                    if (in) {
+                        const int il =
+                            pl / EPI_LUT_L_STEP < EPI_LUT_L_COUNT - 2 ? pl / EPI_LUT_L_STEP : EPI_LUT_L_COUNT - 2;
+                        const int ia =
+                            pa / EPI_LUT_AB_STEP < EPI_LUT_A_COUNT - 2 ? pa / EPI_LUT_AB_STEP : EPI_LUT_A_COUNT - 2;
+                        const int ib =
+                            pb / EPI_LUT_AB_STEP < EPI_LUT_B_COUNT - 2 ? pb / EPI_LUT_AB_STEP : EPI_LUT_B_COUNT - 2;
+                        const size_t cell = ((size_t)il * (EPI_LUT_A_COUNT - 1) + ia) * (EPI_LUT_B_COUNT - 1) + ib;
+                        flag = (t->lut_flags[cell / 8] >> (cell % 8)) & 1;
+                    }
+                    if (in && !flag) {
+                        epi_colour_lut_interp(t, lab, want);
+                        table++;
+                    } else {
+                        epi_colour_target(t, st.lab_colour, want);
+                        flagged += in;
+                        outside += !in;
+                    }
+                    TEST_ASSERT_EQUAL_INT32_ARRAY(want, target, 3);
+                }
+            }
+        }
+    }
+    printf(
+        "colour lookup table: %d by the table, %d flagged, %d outside, %d above L* 100\n",
+        table,
+        flagged,
+        outside,
+        above
+    );
+    TEST_ASSERT_TRUE(table > 0 && flagged > 0 && outside > 0 && above > 0);
 }

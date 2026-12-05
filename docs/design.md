@@ -48,8 +48,10 @@ label S1 to S7:
 
 S1 to S6 are the **rendering intent**: a per-pixel mapping (apart from the
 blur in S2) from source colour to a target colour that the panel can
-reproduce on average. S7 is the **ditherer**: it chooses one ink per pixel so
-that areas average to the targets. A final step maps ink indices to ink codes.
+reproduce on average. On a colour panel, most pixels skip the neutral cast, the
+cast field, S5 and S6. Their target is looked up instead in a 3D lookup table
+that the panel includes ([Colour lookup table](#colour-lookup-table)). S7 is the
+**ditherer**: it chooses one ink per pixel so that areas average to the targets. A final step maps ink indices to ink codes.
 
 S2 needs r rows below the current one, where r is the blur radius, so output
 lags input by r rows (18 on the EL133UF1); see
@@ -531,9 +533,11 @@ relative to the grey of the same L\*.
   grey, and carries a grey's shift. That is also why n is taken in full here and
   not faded by the S4 chroma.
 - g is zero on the grey axis and q′ drops 2 of chroma, so every colour within
-  chroma 2 of the axis is left to the neutral cast alone. A source grey lands
-  within chroma 1.6 of the axis after partial adaptation, so greys keep the bits
-  they have without the field.
+  chroma 2 of the axis is left to the neutral cast alone. A source grey is
+  within chroma 1.6 of the axis after partial adaptation. So on the exact path
+  (the full calculation, which most pixels skip; see
+  [Colour lookup table](#colour-lookup-table)), a grey has the same target as
+  without the field.
 - A P outside the hull is a colour the inks cannot make. Gamut-mapping it as
   asked would give its hue and pay in chroma: saturated reds lose chroma and
   pinks turn to a grey-purple dither. So the offset fades out with the distance
@@ -542,9 +546,7 @@ relative to the grey of the same L\*.
   uncorrected, chroma kept in preference to hue.
 - The cost is a second gamut map for the pixels whose S4 colour is outside the
   hull, and up to two more cusp moves where P is: on photographs about twice the
-  cusp moves per pixel. On an ESP32-S3 that is 1.2 to 1.3 times the frame time
-  on most photographs, and 1.76 times on one with much saturated colour near the
-  hull's surface.
+  cusp moves per pixel. Only pixels on the exact path have this cost.
   The cusp move of P only measures |M − P|, so it stops as soon as its
   bisection is sure to land 4 or more away.
 - Like the neutral cast it is a property of the panel, not a knob of the intent.
@@ -643,9 +645,9 @@ in a flagged cell:             the exact path
 otherwise:                     tetrahedral interpolation of the cell's nodes
 ```
 
-The exact path is the stages as above, so the table changes only what the
-interpolation changes. The grid, the threshold and the box are constants in
-`src/epi_panel_tables.h`, the same for every colour panel:
+The box is the range of CIELAB that the grid covers. The grid, the threshold
+and the box are constants in `src/epi_panel_tables.h`, the same for every
+colour panel:
 
 | axis | nodes | step | count |
 |---|---|---|---|
@@ -670,48 +672,65 @@ That is 49,275 nodes in 295,650 B, and 44,928 cells with one flag bit each, in
   Over 23 other sample images, 0.30 % of pixels are outside the box, and 4.1 %
   of the pixels in the worst image (neon at night). Those pixels use the exact
   path, which costs time, not accuracy. Widening the box by 8 on a\* and b\*
-  cuts that share to 0.10 % for a third more nodes; covering every colour an
-  sRGB8 source can reach would need three times the nodes. A colour above L\* 100 comes from
-  detail on highlights, and from L\* 100 + 2/256 up the exact path gives exactly
-  its result at L\* 100.
-- **The steps.** a\* = b\* = 0 and L\* = 100 are nodes, so a grey on a node,
-  and white, take the exact target from the table. Greys between nodes take the interpolation of the neutral cast's
-  offsets along L\*, whose knot near L\* 58 sets the error on the grey axis:
-  0.72 ΔE76 at an L\* step of 2.5, 0.25 at 1.25. On a\* and b\*, a step of 8
-  doubles the mean error of 4, and a step of 2 cuts it by 38 % for 3.7 times
-  the size.
-- **Tetrahedral interpolation** of the cell's six tetrahedra about its main
-  diagonal, in integers: Q16 fractions of the cell, and the nodes' weights the
-  differences of the sorted fractions, so the result is rounded once. It is
-  not more accurate than trilinear here, but it executes less than half the
-  instructions, the first concern under an interpreter. Its weights are
-  non-negative and sum to one, and the hull is convex in linear sRGB, so the
+  reduces that share to 0.10 %, for a third more nodes. Covering every colour
+  an sRGB8 source can reach would need three times the nodes. A colour above
+  L\* 100 comes from detail on highlights. From L\* 100 + 2/256 up, the exact
+  path returns exactly its result at L\* 100.
+- **The steps.** a\* = b\* = 0 and L\* = 100 are nodes, so the table returns the
+  exact target for white and for a grey on a node. For greys between nodes, the
+  result is an interpolation of the neutral cast's offsets along L\*. The
+  neutral cast's knot near L\* 58 sets the error on the grey axis: 0.72 ΔE76 at
+  an L\* step of 2.5, and 0.25 at 1.25. On a\* and b\*, a step of 8 doubles the
+  mean error of a step of 4. A step of 2 reduces it by 38 %, for 3.7 times the
+  size.
+- **Tetrahedral interpolation** splits the cell into six tetrahedra about its
+  main diagonal, and works in integers. The position in the cell is a Q16
+  fraction on each axis. The nodes' weights are the differences of the sorted
+  fractions, so the result is rounded once. It is not more accurate than
+  trilinear interpolation here, but it executes less than half the
+  instructions, which matters most under an interpreter. Its weights are
+  non-negative and sum to one, and the hull is convex in linear sRGB. So the
   result is inside the hull up to rounding (at most 1 Q16 LSB, 0.02 ΔE76).
-- **Flags.** The exact map has cliffs: next to the yellow cusp S5 moves a
-  target by up to 1 ΔE76 per 1/256 of L\*, and where the cast field fades out
-  near (50, 28, 0) b\* moves by 16 over 4 of a\*. A cell across a cliff
-  spreads it, by up to 11 to 25 ΔE76, dulling in-gamut yellows, so such cells
-  take the exact path. Init flags a cell if at its centre, any of its 6 face
-  centres or any of its 12 edge midpoints the table's interpolation, by the
-  converter's own code, is more than 2 ΔE76 from the exact target, measured in
-  ink-relative CIELAB. The face centres alone miss cliffs that run along an
-  edge; with the edges the largest error left is close to what 64 samples per
-  cell find, for 1.8 times the evaluations of the faces alone. A threshold of
-  2 flags 1,585 of the EL133UF1's cells (3.5 %). 4 keeps a few more pixels on
-  the table but lets 9 ΔE76 through; 1 or 0.5 in low-chroma cells alone sends
-  a quarter or more of the pixels to the exact path.
+- **Flags.** The exact path has steep changes. Next to the yellow cusp, S5
+  moves a target by up to 1 ΔE76 per 1/256 of L\*. Where the cast field fades
+  out near (50, 28, 0), b\* changes by 16 over 4 of a\*. Interpolating across
+  such a change spreads it over the cell, with errors of up to 11 to 25 ΔE76
+  that dull in-gamut yellows. So these cells use the exact path. Init flags a
+  cell if the table's interpolation is more than 2 ΔE76 from the exact target,
+  in ink-relative CIELAB, at the cell's centre, at any of its 6 face centres or
+  at any of its 12 edge midpoints. The interpolation is computed by the
+  converter's own code. Face centres alone miss changes that run along an edge.
+  With the edge midpoints, the largest error left is close to what 64 samples
+  per cell find, for 1.8 times the evaluations of the face centres alone. A
+  threshold of 2 flags 1,585 of the EL133UF1's cells (3.5 %). At 4, a few more
+  pixels use the table, but errors of 9 ΔE76 are not flagged. A threshold of 1
+  or 0.5 in low-chroma cells only, with 2 elsewhere, sends a quarter or more of
+  the pixels to the exact path.
 
-The flags rest on init-time double ([Init-time floating
-point](#init-time-floating-point)): each target to XYZ by the inverse of
-`xyz_to_lin` and to CIELAB relative to W, with `epi_cbrt_d`; a point whose
-ratio to W leaves that function's domain counts as above the threshold. The
-interpolation is integer and the exact path is the converter's, so a panel
-built from inks gets the same flags, and so the same bits, on every target.
-Init visits each point of the half-step lattice once, setting the flag of
-every cell it is a centre, face centre or edge midpoint of, and skips a point
-whose cells are all flagged already: about 370,000 evaluations of the exact
-path for the EL133UF1, and 0.2 s for the whole of init natively on an Apple
-silicon laptop.
+The flags are computed in init-time double ([Init-time floating
+point](#init-time-floating-point)). Each target is converted to XYZ by the
+inverse of `xyz_to_lin`, then to CIELAB relative to W with `epi_cbrt_d`. A
+point whose ratio to W is outside that function's domain counts as above the
+threshold. The interpolation is in integers and the exact path is the
+converter's own, so a panel built from inks has the same flags, and so the same
+bits, on every target. Init visits each point of the half-step lattice once. If
+the point is above the threshold, init flags every cell that the point is a
+centre, face centre or edge midpoint of. It skips a point whose cells are all
+flagged already. For the EL133UF1 that is about 370,000 evaluations of the exact
+path, and the whole of init takes 0.2 s natively on an Apple silicon laptop.
+
+Compared with the exact path on four photographs under Default, with pixels on
+the exact path counted as no error, 92 % of the pixels use the table (80 to
+99 % by photo). The mean ΔE76 is 0.24, the 99th percentile 1.13 and the
+maximum 3.3. Along the grey axis the error peaks at 0.25 ΔE76, in b\*, at
+L\* 58. Near-neutral colours (S4 C\* < 4) come out a little bluer: Δb\* is
+−0.125 on average (−1.2 to +1.3) and Δa\* is −0.006. Ramps through the yellow
+cusp, the cast field's fade and the hull's surface are within 2.3 ΔE76 of the
+exact path. On the other presets, the share of pixels that use the table is
+within 3 points, and the near-neutral Δb\* within 0.01. Natively on an Apple
+silicon laptop, the same photographs convert in 0.37 to 0.72 of the time they
+take with every pixel on the exact path. The most saturated photograph gains
+most.
 
 ### Presets
 
@@ -1299,7 +1318,8 @@ being neighbours, so a row keeps two caches, each direct-mapped by a
 multiplicative hash of its key. S1 depends only on the source colour, so the
 first holds S1's results (L\*src, the chroma share and the lifted CIELAB) for
 64 colours, keyed by the sRGB8 colour. Past S4 the target depends only on S4's
-colour, so the second holds 16 such colours and their targets. Both are
+colour, so the second holds 16 such colours and their targets, whether they
+come from the [colour lookup table](#colour-lookup-table) or the exact path. Both are
 cleared at the start of each row, so a row's work depends on that row alone.
 They are about 2 KB together, so they live in the converter's workspace
 rather than on the stack, which is small on ESP32 tasks. The dither reuses its

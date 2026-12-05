@@ -18,7 +18,10 @@ typedef struct {
     uint8_t moved;          /* S5: 1 if lab_neutral was outside the hull */
 } epi_intent_stages_t;
 
-/* One pixel of epi_intent_row, also writing its intermediates. */
+/* One pixel of epi_intent_row, also writing its intermediates. target is the
+ * same as epi_intent_row's: from the colour lookup table where the table covers
+ * the colour, and otherwise from the exact path (epi_colour_target). lab_neutral,
+ * xyz and moved always come from the exact path. */
 void epi_intent_pixel_stages(
     const epi_intent_ctx_t* ctx,
     const epi_rgb_t* src,
