@@ -374,23 +374,26 @@ size_t epi_colour_panel_size(const epi_colour_panel_config_t* cfg);
 /**
  * @brief Build a colour panel in caller-provided storage from measured inks.
  *
- * The storage holds the #epi_panel_t, its derived tables (the ink hull, the
- * adaptation and OKLab matrices, the cusp table, the inks in linear sRGB and
- * OKLab, the neutral-cast table and the Q15 Gaussian detail kernel) and a copy
- * of the inks; it must
+ * The storage, about 300 KB, holds the #epi_panel_t, its derived tables (the ink
+ * hull, the adaptation and OKLab matrices, the cusp table, the inks in linear sRGB
+ * and OKLab, the neutral-cast table, the Q15 Gaussian detail kernel and the 3D
+ * lookup table the converter uses for most pixels) and a copy of the inks; it must
  * outlive the panel and every converter using it, as must a cast field's
  * offsets, and needs no particular alignment or contents. Its contents are unspecified after an error.
  * @c cfg->inks may point into the storage, to re-init from a panel's own inks.
  * Nothing is allocated. Init uses only deterministic arithmetic and no libm, so
  * the same config gives the same panel on every target.
  *
- * Deriving the cusp table costs about 400,000 in-gamut tests in double. On a target
- * without a double-precision FPU init therefore blocks for seconds (about 6 s
- * on a 240 MHz ESP32-S3), without yielding unless @c cfg->progress does. Firmware for such a target should call it
- * once at startup and have @c progress yield or feed the task watchdog, or
- * generate a const panel with tools/panelgen. Inks that are rejected are usually
- * rejected much sooner. Init uses about 2.4 KB of stack, and @c progress runs on
- * top of it.
+ * Deriving the cusp table costs about 400,000 in-gamut tests in double. Building
+ * the lookup table costs about 370,000 evaluations of the colour stages in
+ * integers. Each evaluation, except those at the table's nodes, also computes a
+ * colour difference in double. On a target without a double-precision FPU init
+ * therefore blocks for seconds (about 6 s on a 240 MHz ESP32-S3 for the cusp
+ * table alone), without yielding unless @c cfg->progress does. Firmware for
+ * such a target should call it once at startup and have @c progress yield or
+ * feed the task watchdog, or generate a const panel with tools/panelgen. Inks
+ * that are rejected are usually rejected much sooner. Init uses about 3 KB of
+ * stack, and @c progress runs on top of it.
  *
  * The panel offers four presets: Default (tone 0.5), Soft (tone 0), Deep (tone 1)
  * and Bright (tone 0.5, lift 16), each with detail 0.75, adapt 0.5, vibrance 1,

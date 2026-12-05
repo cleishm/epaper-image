@@ -47,6 +47,11 @@ epi_err_t epi_intent_init(epi_intent_ctx_t* ctx, const epi_panel_tables_t* table
  * only on lab and the panel. */
 void epi_colour_target(const epi_colour_tables_t* t, const int32_t lab[3], int32_t target[3]);
 
+/* Interpolates the colour lookup table's nodes at lab, a colour (CIELAB Q8)
+ * inside the grid (src/epi_panel_tables.h). Ignores the flags. This is the
+ * converter's own code, and init uses it to build the flags. */
+void epi_colour_lut_interp(const epi_colour_tables_t* t, const int32_t lab[3], int32_t target[3]);
+
 /* S1: L*src (Q8) of each pixel. */
 void epi_intent_lstar_row(const epi_rgb_t* src, int16_t* lstar_q8, uint16_t width);
 

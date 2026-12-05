@@ -318,7 +318,8 @@ static inline int32_t epi_smoothstep_q16(int32_t x, int32_t lo, int32_t hi) {
  * exponent/bit manipulation only. Domain: +0 (returned unchanged) and
  * 2^-16 ≤ x < 2, which holds every value reaching it: level_y / 65536
  * (0 or at least 2^-16, at most 1), epi_lab_f_d's t (above (6/29)³, up to about
- * 1.00003 at the tone table's top slope sample) and a colour ink's cone
+ * 1.00003 at the tone table's top slope sample, and tested to be below 2 for the
+ * colour lookup table's flags) and a colour ink's cone
  * responses (src/epi_colour_panel.c rejects inks outside it). The result is
  * unspecified elsewhere. Newton iterations followed by one correction step whose
  * residual is computed exactly (Dekker two-product), so the result is the

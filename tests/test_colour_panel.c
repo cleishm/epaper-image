@@ -2,8 +2,11 @@
  * Tests for colour panels built at runtime (docs/design.md, "Colour panels from
  * inks"; src/epi_colour_panel.c).
  *
- * A successful init costs about 400,000 in-gamut tests and this file also runs
- * under QEMU, so the few panels it builds are built once and shared. The ink sets
+ * A successful init costs about 400,000 in-gamut tests, plus about 370,000
+ * evaluations of the colour stages for its colour lookup table. This file also
+ * runs under QEMU, so the few panels it builds are built once and shared. Each
+ * panel uses about 300 KB of heap. Where the heap is too small
+ * (EPI_TEST_INK_COLOUR_PANELS), the tests that build one are ignored. The ink sets
  * other than EL133UF1's are plausible measured inks, not calibrations.
  */
 #include "epaper_image.h"
@@ -62,20 +65,28 @@ static const epi_ink_t cube8[8] = {
     INK(7, 220, 220, 220),
 };
 
-typedef union {
-    long long ll;
-    long double ld;
-    void* p;
-    unsigned char bytes[3072];
+/* A panel's storage, on the heap. A colour panel's is about 300 KB. It is allocated on first use and never freed,
+ * so a panel built in it stays valid. */
+#define STORAGE_SIZE ((size_t)6 * EPI_LUT_NODES + EPI_LUT_FLAG_BYTES + 4096)
+
+typedef struct {
+    unsigned char* p;
 } storage_t;
+
+static unsigned char* bytes(storage_t* st) {
+    if (st->p == NULL) {
+        st->p = xmalloc(STORAGE_SIZE);
+    }
+    return st->p;
+}
 
 /* Built off alignment on purpose: the storage needs no particular alignment. */
 static const epi_panel_t* build_cfg(storage_t* st, const epi_colour_panel_config_t* cfg) {
     size_t size = epi_colour_panel_size(cfg);
     TEST_ASSERT_NOT_EQUAL(0, size);
-    TEST_ASSERT_TRUE(size + 3 <= sizeof st->bytes);
+    TEST_ASSERT_TRUE(size + 3 <= STORAGE_SIZE);
     const epi_panel_t* p = NULL;
-    TEST_ASSERT_EQUAL_INT(EPI_OK, epi_colour_panel_init(cfg, st->bytes + 3, size, &p, NULL));
+    TEST_ASSERT_EQUAL_INT(EPI_OK, epi_colour_panel_init(cfg, bytes(st) + 3, size, &p, NULL));
     TEST_ASSERT_NOT_NULL(p);
     return p;
 }
@@ -168,6 +179,7 @@ static const epi_panel_t* panel_cube(void) {
 /* ---- the structure of the config ---------------------------------------------- */
 
 void test_colour_panel_validation(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     static storage_t st;
     const epi_panel_t sentinel = {0};
     const epi_colour_panel_config_t ok = {"TEST", 800, 480, inks5, 5, 6.0f, NULL, NULL, NULL, 0, NULL};
@@ -177,7 +189,7 @@ void test_colour_panel_validation(void) {
     TEST_ASSERT_EQUAL_size_t(0, epi_colour_panel_size(NULL));
     const epi_panel_t* p = &sentinel;
     const char* why = "stale";
-    TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(NULL, st.bytes, size, &p, &why));
+    TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(NULL, bytes(&st), size, &p, &why));
     TEST_ASSERT_NULL(p);
     TEST_ASSERT_EQUAL_STRING("config is NULL", why);
     p = &sentinel;
@@ -186,7 +198,7 @@ void test_colour_panel_validation(void) {
     TEST_ASSERT_NULL(p);
     TEST_ASSERT_EQUAL_STRING("storage or out is NULL", why);
     why = "stale";
-    TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(&ok, st.bytes, size, NULL, &why));
+    TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(&ok, bytes(&st), size, NULL, &why));
     TEST_ASSERT_EQUAL_STRING("storage or out is NULL", why);
     /* An invalid config is reported as such even when the storage is NULL too. */
     const epi_colour_panel_config_t four_inks = {"TEST", 800, 480, inks5, 4, 6.0f, NULL, NULL, NULL, 0, NULL};
@@ -194,22 +206,22 @@ void test_colour_panel_validation(void) {
     TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(&four_inks, NULL, 0, &p, &why));
     TEST_ASSERT_EQUAL_STRING("a colour panel needs 5 to 16 inks", why);
     /* A NULL reason is accepted, on every kind of return. */
-    TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(NULL, st.bytes, size, &p, NULL));
-    TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(&ok, st.bytes, size, NULL, NULL));
+    TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(NULL, bytes(&st), size, &p, NULL));
+    TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(&ok, bytes(&st), size, NULL, NULL));
     p = &sentinel;
     why = "stale";
-    TEST_ASSERT_EQUAL_INT(EPI_ERR_WORKSPACE_TOO_SMALL, epi_colour_panel_init(&ok, st.bytes, size - 1, &p, &why));
+    TEST_ASSERT_EQUAL_INT(EPI_ERR_WORKSPACE_TOO_SMALL, epi_colour_panel_init(&ok, bytes(&st), size - 1, &p, &why));
     TEST_ASSERT_NULL(p);
     TEST_ASSERT_NULL(why);
     why = "stale";
-    TEST_ASSERT_EQUAL_INT(EPI_ERR_WORKSPACE_TOO_SMALL, epi_colour_panel_init(&ok, st.bytes, 0, &p, &why));
+    TEST_ASSERT_EQUAL_INT(EPI_ERR_WORKSPACE_TOO_SMALL, epi_colour_panel_init(&ok, bytes(&st), 0, &p, &why));
     TEST_ASSERT_NULL(why);
-    TEST_ASSERT_EQUAL_INT(EPI_ERR_WORKSPACE_TOO_SMALL, epi_colour_panel_init(&ok, st.bytes, 0, &p, NULL));
+    TEST_ASSERT_EQUAL_INT(EPI_ERR_WORKSPACE_TOO_SMALL, epi_colour_panel_init(&ok, bytes(&st), 0, &p, NULL));
     /* The structure is judged before the size, and the size before the inks. */
     epi_colour_panel_config_t dud = ok;
     dud.ink_count = 4;
     why = "stale";
-    TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(&dud, st.bytes, 0, &p, &why));
+    TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(&dud, bytes(&st), 0, &p, &why));
     TEST_ASSERT_EQUAL_STRING("a colour panel needs 5 to 16 inks", why);
     static const epi_ink_t same[5] = {
         INK(0, 100, 100, 100),
@@ -222,11 +234,11 @@ void test_colour_panel_validation(void) {
     dud.inks = same;
     dud.ink_count = 5;
     why = "stale";
-    TEST_ASSERT_EQUAL_INT(EPI_ERR_WORKSPACE_TOO_SMALL, epi_colour_panel_init(&dud, st.bytes, 0, &p, &why));
+    TEST_ASSERT_EQUAL_INT(EPI_ERR_WORKSPACE_TOO_SMALL, epi_colour_panel_init(&dud, bytes(&st), 0, &p, &why));
     TEST_ASSERT_NULL(why);
     /* Success clears a stale reason. */
     why = "stale";
-    TEST_ASSERT_EQUAL_INT(EPI_OK, epi_colour_panel_init(&ok, st.bytes, size, &p, &why));
+    TEST_ASSERT_EQUAL_INT(EPI_OK, epi_colour_panel_init(&ok, bytes(&st), size, &p, &why));
     TEST_ASSERT_NOT_NULL(p);
     TEST_ASSERT_NULL(why);
 
@@ -348,7 +360,7 @@ void test_colour_panel_validation(void) {
         TEST_ASSERT_EQUAL_size_t(0, epi_colour_panel_size(&bad[i]));
         p = &sentinel;
         why = "stale";
-        TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(&bad[i], st.bytes, sizeof st.bytes, &p, &why));
+        TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_colour_panel_init(&bad[i], bytes(&st), STORAGE_SIZE, &p, &why));
         TEST_ASSERT_NULL(p);
         TEST_ASSERT_EQUAL_STRING(bad_reason[i], why);
     }
@@ -444,9 +456,14 @@ static void assert_tables_equal_generated(const epi_panel_t* p) {
     TEST_ASSERT_EQUAL_UINT8(rf->a_count, tf->a_count);
     TEST_ASSERT_EQUAL_UINT8(rf->b_count, tf->b_count);
     TEST_ASSERT_EQUAL_INT16_ARRAY(rf->offsets, tf->offsets, 2 * rf->lstar_count * rf->a_count * rf->b_count);
+    /* The colour lookup table's nodes and flags. The flags are computed in init-time double, so this check is what
+     * makes sure they are the same bits on every target. */
+    TEST_ASSERT_EQUAL_INT16_ARRAY(r->lut_nodes, t->lut_nodes, 3 * EPI_LUT_NODES);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(r->lut_flags, t->lut_flags, EPI_LUT_FLAG_BYTES);
 }
 
 void test_colour_panel_el133uf1(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     const epi_panel_t* p = panel_el133();
     TEST_ASSERT_TRUE(p->presets == epi_colour_presets);
     TEST_ASSERT_EQUAL_size_t(EPI_COLOUR_PRESET_COUNT, p->preset_count);
@@ -459,8 +476,9 @@ void test_colour_panel_el133uf1(void) {
 /* ---- the neutral cast ------------------------------------------------------------ */
 
 void test_colour_panel_neutral(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     /* Each knot's offset lands at its L*, linear between knots, zero outside them. */
-    storage_t st;
+    static storage_t st;
     const epi_neutral_knot_t knots[3] = {{20.0f, 3.0f, -3.0f}, {40.0f, -6.0f, 9.5f}, {70.0f, 1.0f, 2.0f}};
     const epi_colour_tables_t* t = epi_colour_tables(build_neutral(&st, inks5, 5, 2.0f, knots, 3)->tables);
     TEST_ASSERT_EQUAL_UINT8(1, t->has_neutral);
@@ -520,7 +538,7 @@ static void assert_rejected(const epi_ink_t* inks, size_t n, const char* reason)
     const epi_panel_t* p = &sentinel;
     const char* public_reason = "stale";
     TEST_ASSERT_EQUAL_INT(
-        EPI_ERR_INVALID_ARG, epi_colour_panel_init(&cfg, st.bytes, sizeof st.bytes, &p, &public_reason)
+        EPI_ERR_INVALID_ARG, epi_colour_panel_init(&cfg, bytes(&st), STORAGE_SIZE, &p, &public_reason)
     );
     TEST_ASSERT_NULL(p);
     TEST_ASSERT_EQUAL_STRING(reason, public_reason);
@@ -533,6 +551,7 @@ static const epi_ink_t tinted_black[5] =
 #define TINTED_BLACK_REASON "a hue peaks too close to the end of the neutral range; often a strongly tinted black"
 
 void test_colour_panel_rejections(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     /* In one plane through the origin: r = g throughout. */
     static const epi_ink_t coplanar[5] = {
         INK(0, 30, 30, 30),
@@ -603,6 +622,7 @@ void test_colour_panel_rejections(void) {
 /* The black ink is the darkest measured; its nominal colour must be the darkest
  * nominal too. */
 void test_colour_panel_black_is_darkest_nominal(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     /* A yellow measured dark and near neutral, just below the real black: accepted
      * without the check, with source black rendering almost entirely in yellow. */
     static const epi_ink_t dark_yellow[6] = {
@@ -632,13 +652,14 @@ static const char* init_reason(storage_t* st, const epi_ink_t* inks, size_t n) {
     const epi_colour_panel_config_t cfg = {"TEST", 640, 480, inks, n, 6.0f, NULL, NULL, NULL, 0, NULL};
     const epi_panel_t* p = NULL;
     const char* why = NULL;
-    epi_colour_panel_init(&cfg, st->bytes, sizeof st->bytes, &p, &why);
+    epi_colour_panel_init(&cfg, bytes(st), STORAGE_SIZE, &p, &why);
     return why;
 }
 
 /* The white ink is the lightest measured; its nominal colour must be the lightest
  * nominal too. */
 void test_colour_panel_white_is_lightest_nominal(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     /* A pale yellow, measured lighter than the white, nominally yellow. */
     static const epi_ink_t pale_yellow[5] = {
         INKN(0, 0, 0, 0, 40, 40, 40),
@@ -693,7 +714,7 @@ typedef struct {
 
 static bool probe_progress(void* ctx, unsigned done, unsigned total) {
     probe_t* pr = ctx;
-    if (ctx != pr->self || done != pr->calls + 1 || total != 360) {
+    if (ctx != pr->self || done != pr->calls + 1 || total != EPI_COLOUR_PROGRESS_TOTAL) {
         pr->bad++;
     }
     pr->calls++;
@@ -718,13 +739,14 @@ static epi_err_t init_probed(
     pr->bad = 0;
     *p = (const epi_panel_t*)st; /* stale, to see it cleared */
     *why = "stale";
-    return epi_colour_panel_init(&cfg, st->bytes + 3, epi_colour_panel_size(&cfg), p, why);
+    return epi_colour_panel_init(&cfg, bytes(st) + 3, epi_colour_panel_size(&cfg), p, why);
 }
 
-/* Two full derivations: the counting build and the cancel on the last hue. The
- * early cancel is first, so the build is also an init into storage that a cancel
+/* Two full derivations: the counting build and the cancel on the last step. The
+ * early cancels are first, so the build is also an init into storage that a cancel
  * left behind. */
 void test_colour_panel_progress(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     static storage_t st;
     const epi_ink_t* inks = epi_panel_el133uf1.inks;
     const size_t n = epi_panel_el133uf1.ink_count;
@@ -742,29 +764,40 @@ void test_colour_panel_progress(void) {
     TEST_ASSERT_EQUAL_UINT(1, pr.calls);
     TEST_ASSERT_EQUAL_UINT(0, pr.bad);
 
-    /* Counts to the end, then the same panel as the generated one. */
-    pr.cancel_at = 0;
-    TEST_ASSERT_EQUAL_INT(EPI_OK, init_probed(&st, inks, n, sigma, el133_neutral, 14, el133_field(), &pr, &p, &why));
-    TEST_ASSERT_NOT_NULL(p);
-    TEST_ASSERT_NULL(why);
-    TEST_ASSERT_EQUAL_UINT(360, pr.calls);
-    TEST_ASSERT_EQUAL_UINT(0, pr.bad); /* done 1..360 in order, total 360, ctx given */
-    assert_tables_equal_generated(p);
-
-    /* A false on the last call cancels too. */
-    pr.cancel_at = 360;
+    /* The first step of the colour lookup table, after the cusp search's 360. */
+    pr.cancel_at = 361;
     TEST_ASSERT_EQUAL_INT(
         EPI_ERR_CANCELLED, init_probed(&st, inks, n, sigma, el133_neutral, 14, el133_field(), &pr, &p, &why)
     );
     TEST_ASSERT_NULL(p);
     TEST_ASSERT_NULL(why);
-    TEST_ASSERT_EQUAL_UINT(360, pr.calls);
+    TEST_ASSERT_EQUAL_UINT(361, pr.calls);
+    TEST_ASSERT_EQUAL_UINT(0, pr.bad);
+
+    /* Counts to the end, then the same panel as the generated one. */
+    pr.cancel_at = 0;
+    TEST_ASSERT_EQUAL_INT(EPI_OK, init_probed(&st, inks, n, sigma, el133_neutral, 14, el133_field(), &pr, &p, &why));
+    TEST_ASSERT_NOT_NULL(p);
+    TEST_ASSERT_NULL(why);
+    TEST_ASSERT_EQUAL_UINT(EPI_COLOUR_PROGRESS_TOTAL, pr.calls);
+    TEST_ASSERT_EQUAL_UINT(0, pr.bad); /* done 1..total in order, the same total each time, ctx given */
+    assert_tables_equal_generated(p);
+
+    /* A false on the last call cancels too. */
+    pr.cancel_at = EPI_COLOUR_PROGRESS_TOTAL;
+    TEST_ASSERT_EQUAL_INT(
+        EPI_ERR_CANCELLED, init_probed(&st, inks, n, sigma, el133_neutral, 14, el133_field(), &pr, &p, &why)
+    );
+    TEST_ASSERT_NULL(p);
+    TEST_ASSERT_NULL(why);
+    TEST_ASSERT_EQUAL_UINT(EPI_COLOUR_PROGRESS_TOTAL, pr.calls);
     TEST_ASSERT_EQUAL_UINT(0, pr.bad);
 }
 
 /* Inks that are rejected: none of it, or part of it, is reported, and the reason
  * is the usual one. */
 void test_colour_panel_progress_rejected(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     static storage_t st;
     probe_t pr = {0};
     const epi_panel_t* p;
@@ -785,7 +818,7 @@ void test_colour_panel_progress_rejected(void) {
     TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, init_probed(&st, tinted_black, 5, 6.0f, NULL, 0, NULL, &pr, &p, &why));
     TEST_ASSERT_NULL(p);
     TEST_ASSERT_EQUAL_STRING(TINTED_BLACK_REASON, why);
-    TEST_ASSERT_TRUE(pr.calls < 360);
+    TEST_ASSERT_TRUE(pr.calls < 360); /* within the cusp search */
     TEST_ASSERT_EQUAL_UINT(0, pr.bad);
 }
 
@@ -825,6 +858,7 @@ static void assert_flat(const epi_panel_t* p, const epi_intent_t* intent, epi_rg
 /* A (0, 0, 0) black is a panel like any other: accepted, and it converts under
  * every preset, a grey ramp and a saturated hue sweep. */
 void test_colour_panel_pure_black(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     static const epi_ink_t pure_black[5] = {
         INK(0, 0, 0, 0), INK(1, 200, 200, 200), INK(2, 170, 40, 40), INK(3, 60, 140, 90), INK(4, 50, 70, 150)
     };
@@ -887,6 +921,7 @@ static int32_t ink_xyz_q16(epi_rgb_t m, int row) {
 }
 
 void test_colour_panel_properties(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     const epi_panel_t* p = panel_inks7();
     const epi_colour_tables_t* t = epi_colour_tables(p->tables);
 
@@ -921,6 +956,7 @@ void test_colour_panel_properties(void) {
 }
 
 void test_colour_panel_cube(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     const epi_panel_t* p = panel_cube();
     /* Coplanar inks: every triple of a square face merges into one face. */
     TEST_ASSERT_EQUAL_UINT8(6, epi_colour_tables(p->tables)->hull_face_count);
@@ -964,6 +1000,7 @@ static void convert_small(const epi_panel_t* p) {
 }
 
 void test_colour_panel_converter(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     static storage_t st;
     convert_small(panel_el133());
     convert_small(panel_inks7());
@@ -1016,10 +1053,17 @@ static uint64_t hash_tables(const epi_colour_tables_t* t) {
     h = hash_i32s(h, &t->ink_lin[0][0], 3 * EPI_MAX_INKS);
     h = hash_i32s(h, &t->ink_oklab[0][0], 3 * EPI_MAX_INKS);
     h = hash_i32s(h, t->nhat, 3);
+    for (size_t i = 0; i < 3 * (size_t)EPI_LUT_NODES; i++) {
+        h = hash_u64(h, (uint64_t)(uint16_t)t->lut_nodes[i], 2);
+    }
+    for (size_t i = 0; i < EPI_LUT_FLAG_BYTES; i++) {
+        h = hash_u64(h, t->lut_flags[i], 1);
+    }
     return h;
 }
 
 void test_colour_panel_reinit_from_own_inks(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     static storage_t st;
     const epi_panel_t* p = build(&st, inks5, 5, 2.0f);
     const uint64_t before = hash_tables(epi_colour_tables(p->tables));
@@ -1029,11 +1073,12 @@ void test_colour_panel_reinit_from_own_inks(void) {
     TEST_ASSERT_TRUE(before == hash_tables(epi_colour_tables(again->tables)));
 }
 
-#define FP_EL133 UINT64_C(0x1abc22e704c250d0)
-#define FP_INKS7 UINT64_C(0xb8254b34d4080507)
-#define FP_CUBE UINT64_C(0xd6424fb09307e364)
+#define FP_EL133 UINT64_C(0xa5a3ec5a06c185a6)
+#define FP_INKS7 UINT64_C(0x97a00235d0edcc47)
+#define FP_CUBE UINT64_C(0x86da45be81980c42)
 
 void test_colour_panel_fingerprint(void) {
+    SKIP_UNLESS_INK_COLOUR_PANELS();
     const uint64_t el133 = hash_tables(epi_colour_tables(panel_el133()->tables));
     const uint64_t i7 = hash_tables(epi_colour_tables(panel_inks7()->tables));
     const uint64_t cube = hash_tables(epi_colour_tables(panel_cube()->tables));

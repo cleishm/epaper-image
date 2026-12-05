@@ -166,6 +166,12 @@ int main(int argc, char** argv) {
         (unsigned)t->cast_field.b_count
     );
     print_i16s("cast_field_q8", t->cast_field.offsets, offset_count);
+    print_i16s("lut_nodes", t->lut_nodes, 3 * (size_t)EPI_LUT_NODES);
+    printf("\"lut_flags\": [");
+    for (size_t i = 0; i < EPI_LUT_FLAG_BYTES; i++) {
+        printf("%s%u", i ? ", " : "", (unsigned)t->lut_flags[i]);
+    }
+    printf("],\n");
     printf("\"id\": [");
     for (size_t i = 0; i < sizeof panel->id; i++) {
         printf("%s%u", i ? ", " : "", (unsigned)panel->id[i]);

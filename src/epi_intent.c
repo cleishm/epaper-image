@@ -584,6 +584,63 @@ void epi_colour_target(const epi_colour_tables_t* t, const int32_t lab[3], int32
     colour_target(t, l, xyz, target, &hint);
 }
 
+/* ---- colour lookup table ------------------------------------------------ */
+
+/* Node strides in int16 entries. */
+#define LUT_DB 3
+#define LUT_DA (3 * EPI_LUT_B_COUNT)
+#define LUT_DL (3 * EPI_LUT_B_COUNT * EPI_LUT_A_COUNT)
+
+/* The cell along one axis of p, an offset (Q8) from the axis's first node, 0 ≤ p ≤ (count − 1)·step, and in *fr its
+ * Q16 fraction: the last node belongs to the last cell. */
+static EPI_ALWAYS_INLINE int32_t lut_cell(int32_t p, int32_t step, int32_t count, int32_t* fr) {
+    int32_t i = p / step;
+    if (i > count - 2) {
+        i = count - 2;
+    }
+    *fr = ((p - i * step) * EPI_Q16_ONE + step / 2) / step;
+    return i;
+}
+
+/* Tetrahedral interpolation (six tetrahedra about the cell's main diagonal) at offsets pl, pa, pb (Q8) from the first
+ * node, inside the grid: the nodes' weights are differences of the sorted fractions, so the result is rounded once. */
+static EPI_ALWAYS_INLINE void lut_interp(const int16_t* nodes, int32_t pl, int32_t pa, int32_t pb, int32_t out[3]) {
+    int32_t fl, fa, fb;
+    const int32_t il = lut_cell(pl, EPI_LUT_L_STEP, EPI_LUT_L_COUNT, &fl);
+    const int32_t ia = lut_cell(pa, EPI_LUT_AB_STEP, EPI_LUT_A_COUNT, &fa);
+    const int32_t ib = lut_cell(pb, EPI_LUT_AB_STEP, EPI_LUT_B_COUNT, &fb);
+    const int16_t* n = nodes + il * LUT_DL + ia * LUT_DA + ib * LUT_DB;
+    int32_t o1, o2, f1, f2, f3;
+    if (fl >= fa) {
+        if (fa >= fb) {
+            o1 = LUT_DL, o2 = LUT_DL + LUT_DA, f1 = fl, f2 = fa, f3 = fb;
+        } else if (fl >= fb) {
+            o1 = LUT_DL, o2 = LUT_DL + LUT_DB, f1 = fl, f2 = fb, f3 = fa;
+        } else {
+            o1 = LUT_DB, o2 = LUT_DL + LUT_DB, f1 = fb, f2 = fl, f3 = fa;
+        }
+    } else {
+        if (fb >= fa) {
+            o1 = LUT_DB, o2 = LUT_DA + LUT_DB, f1 = fb, f2 = fa, f3 = fl;
+        } else if (fb >= fl) {
+            o1 = LUT_DA, o2 = LUT_DA + LUT_DB, f1 = fa, f2 = fb, f3 = fl;
+        } else {
+            o1 = LUT_DA, o2 = LUT_DL + LUT_DA, f1 = fa, f2 = fl, f3 = fb;
+        }
+    }
+    const int32_t o3 = LUT_DL + LUT_DA + LUT_DB;
+    for (int c = 0; c < 3; c++) {
+        /* The bias cancels in the differences and is added back once. */
+        const int32_t c0 = n[c], c1 = n[o1 + c], c2 = n[o2 + c], c3 = n[o3 + c];
+        const int64_t s = (int64_t)f1 * (c1 - c0) + (int64_t)f2 * (c2 - c1) + (int64_t)f3 * (c3 - c2);
+        out[c] = c0 + 32768 + (int32_t)epi_round_shift(s, 16);
+    }
+}
+
+void epi_colour_lut_interp(const epi_colour_tables_t* t, const int32_t lab[3], int32_t target[3]) {
+    lut_interp(t->lut_nodes, lab[0] - EPI_LUT_L_LO, lab[1] - EPI_LUT_A_LO, lab[2] - EPI_LUT_B_LO, target);
+}
+
 /* ---- init (double; + − × ÷ and epi_cbrt_d only) ------------------------- */
 
 #define D_DELTA (6.0 / 29.0)

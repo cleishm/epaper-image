@@ -221,11 +221,14 @@ the split. A colour panel's struct also holds:
   whether the panel has them (`has_neutral`; see [Neutral cast](#neutral-cast));
 - the cast field's first node and node counts, a pointer to its a\*, b\* offsets
   (Q8 in int16) and whether the panel has one (`has_cast_field`; see
-  [Cast field](#cast-field)). The offsets are not part of the struct.
+  [Cast field](#cast-field)). The offsets are not part of the struct;
+- pointers to the colour lookup table's nodes and flags, which every colour
+  panel has (see [Colour lookup table](#colour-lookup-table)). They are not part
+  of the struct either.
 
 A grey panel's struct holds instead each level's Y relative to the lightest
 (`level_y`, Q16) and the decision thresholds between levels (`level_thr`,
-Q16). On a 64-bit host the colour tables are 2,536 B and the grey tables 260 B.
+Q16). On a 64-bit host the colour tables are 2,552 B and the grey tables 260 B.
 A panel has at most 16 inks and a kernel radius of at most 32.
 
 Both kinds of table can be generated offline by `tools/panelgen` and committed
@@ -622,6 +625,94 @@ The in-hull XYZ is converted to linear sRGB with the inverse of the sRGB
 matrix (`xyz_to_lin`), in Q16, without clamping. This target t is in the
 same space as the inks' linear sRGB, so the ditherer can mix inks to it.
 
+### Colour lookup table
+
+The neutral cast, the cast field, S5 and S6 together are one function of the S4
+colour and the panel (`epi_colour_target`). They take most of a colour frame's
+time, and more so under WebAssembly without a JIT. So every colour panel
+includes a 3D lookup table of that function over a grid in ink-relative CIELAB.
+The **exact path** is the full calculation: the stages above, unchanged. A
+**flagged cell** is a cell of the grid where interpolation is too far from the
+exact path, so colours in it are computed exactly. A pixel's target depends on
+its S4 colour:
+
+```
+L* > 100:                      L* = 100 for the lookup
+outside the box:               the exact path
+in a flagged cell:             the exact path
+otherwise:                     tetrahedral interpolation of the cell's nodes
+```
+
+The exact path is the stages as above, so the table changes only what the
+interpolation changes. The grid, the threshold and the box are constants in
+`src/epi_panel_tables.h`, the same for every colour panel:
+
+| axis | nodes | step | count |
+|---|---|---|---|
+| L\* | 10 to 100 | 1.25 | 73 |
+| a\* | −32 to 72 | 4 | 27 |
+| b\* | −36 to 60 | 4 | 25 |
+
+That is 49,275 nodes in 295,650 B, and 44,928 cells with one flag bit each, in
+5,616 B.
+
+- **Nodes.** Each node stores the target of its own colour, in linear sRGB Q16
+  biased by −32768 in int16. An in-hull target is a mix of the inks, so each
+  channel is between the inks' values for that channel. So the biased int16
+  stores the target without loss for any panel whose inks are inside the sRGB
+  gamut. A node whose target doesn't fit is stored clamped, and every cell it
+  touches is flagged. Nodes in linear sRGB need no conversion after the
+  interpolation. Nodes in CIELAB would need `lab_to_xyz` and the matrix per
+  pixel, with no gain in accuracy.
+- **The box** is based on the S4 colours of photographs under every
+  preset. On four reference photos these span L\* 10 to 100, a\* −29.5 to 69.5
+  and b\* −35.2 to 58.2. The box is that range rounded outward to whole steps.
+  Over 23 other sample images, 0.30 % of pixels are outside the box, and 4.1 %
+  of the pixels in the worst image (neon at night). Those pixels use the exact
+  path, which costs time, not accuracy. Widening the box by 8 on a\* and b\*
+  cuts that share to 0.10 % for a third more nodes; covering every colour an
+  sRGB8 source can reach would need three times the nodes. A colour above L\* 100 comes from
+  detail on highlights, and from L\* 100 + 2/256 up the exact path gives exactly
+  its result at L\* 100.
+- **The steps.** a\* = b\* = 0 and L\* = 100 are nodes, so a grey on a node,
+  and white, take the exact target from the table. Greys between nodes take the interpolation of the neutral cast's
+  offsets along L\*, whose knot near L\* 58 sets the error on the grey axis:
+  0.72 ΔE76 at an L\* step of 2.5, 0.25 at 1.25. On a\* and b\*, a step of 8
+  doubles the mean error of 4, and a step of 2 cuts it by 38 % for 3.7 times
+  the size.
+- **Tetrahedral interpolation** of the cell's six tetrahedra about its main
+  diagonal, in integers: Q16 fractions of the cell, and the nodes' weights the
+  differences of the sorted fractions, so the result is rounded once. It is
+  not more accurate than trilinear here, but it executes less than half the
+  instructions, the first concern under an interpreter. Its weights are
+  non-negative and sum to one, and the hull is convex in linear sRGB, so the
+  result is inside the hull up to rounding (at most 1 Q16 LSB, 0.02 ΔE76).
+- **Flags.** The exact map has cliffs: next to the yellow cusp S5 moves a
+  target by up to 1 ΔE76 per 1/256 of L\*, and where the cast field fades out
+  near (50, 28, 0) b\* moves by 16 over 4 of a\*. A cell across a cliff
+  spreads it, by up to 11 to 25 ΔE76, dulling in-gamut yellows, so such cells
+  take the exact path. Init flags a cell if at its centre, any of its 6 face
+  centres or any of its 12 edge midpoints the table's interpolation, by the
+  converter's own code, is more than 2 ΔE76 from the exact target, measured in
+  ink-relative CIELAB. The face centres alone miss cliffs that run along an
+  edge; with the edges the largest error left is close to what 64 samples per
+  cell find, for 1.8 times the evaluations of the faces alone. A threshold of
+  2 flags 1,585 of the EL133UF1's cells (3.5 %). 4 keeps a few more pixels on
+  the table but lets 9 ΔE76 through; 1 or 0.5 in low-chroma cells alone sends
+  a quarter or more of the pixels to the exact path.
+
+The flags rest on init-time double ([Init-time floating
+point](#init-time-floating-point)): each target to XYZ by the inverse of
+`xyz_to_lin` and to CIELAB relative to W, with `epi_cbrt_d`; a point whose
+ratio to W leaves that function's domain counts as above the threshold. The
+interpolation is integer and the exact path is the converter's, so a panel
+built from inks gets the same flags, and so the same bits, on every target.
+Init visits each point of the half-step lattice once, setting the flag of
+every cell it is a centre, face centre or edge midpoint of, and skips a point
+whose cells are all flagged already: about 370,000 evaluations of the exact
+path for the EL133UF1, and 0.2 s for the whole of init natively on an Apple
+silicon laptop.
+
 ### Presets
 
 A preset is a named `epi_intent_t`; `presets[0]` is the default, used when
@@ -914,9 +1005,9 @@ the Default, Soft and Deep of [Presets](#presets).
 
 `epi_colour_panel_init` builds a colour panel at runtime from measured inks, in
 caller storage of `epi_colour_panel_size` bytes (any alignment; the size includes
-the slack), which is 2,735 B on a 64-bit host. The storage holds the
-`epi_panel_t`, its tables and a copy of the inks; the name and a cast field's
-offsets are kept by pointer.
+the slack), which is 304,023 B on a 64-bit host. The storage holds the
+`epi_panel_t`, its tables, its colour lookup table and a copy of the inks; the
+name and a cast field's offsets are kept by pointer.
 The panel's presets are `epi_colour_presets`: the four of [Presets](#presets),
 EL133UF1's values, shared by every runtime colour panel.
 
@@ -975,10 +1066,15 @@ is q(x, n) = sign(x)·⌊|x|·2^n + 0.5⌋ throughout.
 - **Cast field.** The config's grid, copied, and its offsets by reference
   ([Cast field](#cast-field)). Init checks it with the knots: 2 to 32 nodes on each
   axis, the first L\* node in [0, 95], and every offset in [−30, 30].
+- **Colour lookup table.** Built last, because its nodes are computed from the
+  finished tables. The nodes are built first, then the flags
+  ([Colour lookup table](#colour-lookup-table)). It rejects nothing.
 
 The optional progress callback of `epi_colour_panel_config_t` is called after each
-hue of the cusp search and sees no tables, so it can't affect the panel's determinism;
-if it returns false, init returns `EPI_ERR_CANCELLED`.
+hue of the cusp search, then after each L\* plane of the colour lookup table's
+nodes, then after each L\* plane of its flags' sample points. That is 578 calls in
+all. It sees no tables, so it can't affect the panel's determinism; if it returns
+false, init returns `EPI_ERR_CANCELLED`.
 
 Inks that can't make a panel return `EPI_ERR_INVALID_ARG` with a reason, which
 `epi_colour_panel_init` passes on from the internal `epi_colour_tables_derive`. The
@@ -1156,6 +1252,7 @@ away from zero (`epi_round_shift`, or a rounded division by a constant).
 | cusp move L\*, C\*, anchor | Q16 L\* units; s in Q16 |
 | cusp table | Q8 in uint16 |
 | cast field offsets / cell fractions | Q8 in int16 / Q16 |
+| colour lookup table nodes / cell fractions | linear sRGB Q16 − 32768 in int16 / Q16 |
 | hull normals / offsets | Q16 / Q32 |
 | OKLab, diffused error, working value | Q16 in int32 |
 | damping coefficients | Q24 |
@@ -1213,7 +1310,8 @@ to the gamut repeat most.
 
 The tables that depend on the intent or on a runtime panel are built in
 double at init: the tone and gain tables, the colour tables of
-[Colour panels from inks](#colour-panels-from-inks), the grey thresholds and
+[Colour panels from inks](#colour-panels-from-inks) and the flags of their
+[colour lookup table](#colour-lookup-table), the grey thresholds and
 L\*min, the Gaussian kernel and the resampler's horizontal coefficients. The
 resampler's vertical coefficients are computed the same way, once per output
 row as it is popped. This code uses
@@ -1296,8 +1394,9 @@ EL133UF1's are `tools/panelgen/measurements/el133uf1-neutral-2026-11-05.json`,
 `tools/panelgen/measurements/el133uf1-cast-field-2026-11-27.json`,
 `{"panel", "source", "origin": [L*, a*, b*], "counts": [L*, a*, b*], "offsets": [[a*, b*], ...]}`
 with the offsets in Q8. `gen.py` renders the integers
-the program prints, the field's offsets as a const array the tables point at,
-beside the panel's own presets. Generating
+the program prints, the field's offsets and the colour lookup table's nodes and
+flags as const arrays the tables point at, beside the panel's own presets. With
+the lookup table, the EL133UF1 is about 300 KB of const data. Generating
 a colour panel therefore needs a C compiler, and gives the panel
 `epi_colour_panel_init` builds from the same inputs: `test_colour_panel_el133uf1`
 requires every table field and the ID to match, on every target the suite runs on.

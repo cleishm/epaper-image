@@ -644,3 +644,70 @@ void test_intent_extreme_vibrance(void) {
         }
     }
 }
+
+/* ---- the colour lookup table ---------------------------------------------------- */
+
+/* The same switch as the 2^31-input cbrt test (test_math.c). It is 0 on emulated targets, where only a sample of the
+ * nodes is checked. */
+#ifndef EPI_TEST_EXHAUSTIVE
+#define EPI_TEST_EXHAUSTIVE 1
+#endif
+
+/* The CIELAB (Q8) of node (l, a, b). */
+static void lut_node_lab(int l, int a, int b, int32_t lab[3]) {
+    lab[0] = EPI_LUT_L_LO + l * EPI_LUT_L_STEP;
+    lab[1] = EPI_LUT_A_LO + a * EPI_LUT_AB_STEP;
+    lab[2] = EPI_LUT_B_LO + b * EPI_LUT_AB_STEP;
+}
+
+/* The target stored at node (l, a, b). */
+static void lut_node_target(const epi_colour_tables_t* t, int l, int a, int b, int32_t target[3]) {
+    const int16_t* n = t->lut_nodes + 3 * (((size_t)l * EPI_LUT_A_COUNT + (size_t)a) * EPI_LUT_B_COUNT + (size_t)b);
+    for (int c = 0; c < 3; c++) {
+        target[c] = n[c] + 32768;
+    }
+}
+
+/* Each node stores epi_colour_target of its colour, and the interpolation at a node returns that node's value. */
+void test_intent_lut_nodes(void) {
+    const epi_colour_tables_t* t = colour_tables();
+    const size_t stride = EPI_TEST_EXHAUSTIVE ? 1 : 7;
+    size_t checked = 0;
+    for (size_t i = 0; i < EPI_LUT_NODES; i += stride) {
+        const int l = (int)(i / (EPI_LUT_A_COUNT * EPI_LUT_B_COUNT));
+        const int a = (int)(i / EPI_LUT_B_COUNT % EPI_LUT_A_COUNT), b = (int)(i % EPI_LUT_B_COUNT);
+        int32_t lab[3], want[3], node[3], interp[3];
+        lut_node_lab(l, a, b, lab);
+        epi_colour_target(t, lab, want);
+        lut_node_target(t, l, a, b, node);
+        TEST_ASSERT_EQUAL_INT32_ARRAY(want, node, 3);
+        epi_colour_lut_interp(t, lab, interp);
+        TEST_ASSERT_EQUAL_INT32_ARRAY(want, interp, 3);
+        checked++;
+    }
+    TEST_ASSERT_TRUE(checked >= EPI_LUT_NODES / 7);
+}
+
+/* The grey axis and white are on nodes, so the table returns the exact target for a grey on a node and for white.
+ * White's target is stored exactly. */
+void test_intent_lut_grid(void) {
+    const epi_colour_tables_t* t = colour_tables();
+    TEST_ASSERT_EQUAL_INT(0, EPI_LUT_A_LO % EPI_LUT_AB_STEP);
+    TEST_ASSERT_EQUAL_INT(0, EPI_LUT_B_LO % EPI_LUT_AB_STEP);
+    const int a0 = -EPI_LUT_A_LO / EPI_LUT_AB_STEP, b0 = -EPI_LUT_B_LO / EPI_LUT_AB_STEP;
+    TEST_ASSERT_TRUE(a0 > 0 && a0 < EPI_LUT_A_COUNT - 1 && b0 > 0 && b0 < EPI_LUT_B_COUNT - 1);
+    int32_t lab[3];
+    for (int l = 0; l < EPI_LUT_L_COUNT; l++) {
+        lut_node_lab(l, a0, b0, lab);
+        TEST_ASSERT_EQUAL_INT32(0, lab[1]);
+        TEST_ASSERT_EQUAL_INT32(0, lab[2]);
+    }
+    lut_node_lab(EPI_LUT_L_COUNT - 1, a0, b0, lab);
+    TEST_ASSERT_EQUAL_INT32(100 * 256, lab[0]);
+    int32_t want[3], node[3], interp[3];
+    epi_colour_target(t, lab, want);
+    lut_node_target(t, EPI_LUT_L_COUNT - 1, a0, b0, node);
+    TEST_ASSERT_EQUAL_INT32_ARRAY(want, node, 3);
+    epi_colour_lut_interp(t, lab, interp);
+    TEST_ASSERT_EQUAL_INT32_ARRAY(want, interp, 3);
+}

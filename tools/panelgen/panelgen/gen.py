@@ -27,7 +27,7 @@ from .palette import BUILTIN_TABLES
 from .panels import Panel
 
 COMMAND = "cd tools/panelgen && python -m panelgen"
-FORMAT_VERSION = 4  # bump when the emitted layout changes (part of the input hash)
+FORMAT_VERSION = 5  # bump when the emitted layout changes (part of the input hash)
 # Part of the hash of src/epi_srgb.c and of every grey glass.
 RULES = {
     "round": "q(x, bits) = sign(x) * floor(|x| * 2^bits + 0.5)",
@@ -290,7 +290,8 @@ def render_panel(t: Derived) -> tuple[str, str]:
         *([f"Neutral cast: {p.neutral}."] if p.neutral else []),
         *([f"Cast field: {p.cast_field}."] if p.cast_field else []),
         "Tables: epi_colour_tables_derive (src/epi_colour_panel.c) and",
-        "epi_gaussian_kernel_q15; see src/epi_panel_tables.h for every field's Q format.",
+        "epi_gaussian_kernel_q15; see src/epi_panel_tables.h for every field's Q format",
+        "and the colour lookup table's grid.",
         "The kernel holds tap -r at index 0 through tap +r at index 2r; entries beyond are 0.",
     ])
     out = [head, '#include "epaper_image.h"', '#include "../epi_panel_tables.h"', ""]
@@ -300,6 +301,13 @@ def render_panel(t: Derived) -> tuple[str, str]:
         out.append(f"/* {nl} x {na} x {nb} (a*, b*) pairs: L* outermost, then a*, then b*. */")
         out.append(f"static const int16_t {pid}_cast_field_q8[{len(q8)}] = {{")
         out += [_block(q8, 16, "    "), "};", ""]
+    nodes, flags = I["lut_nodes"], I["lut_flags"]
+    out.append("/* The colour lookup table's nodes, L* outermost, then a*, then b*: linear sRGB Q16 - 32768. */")
+    out.append(f"static const int16_t {pid}_lut_nodes[{len(nodes)}] = {{")
+    out += [_block(nodes, 12, "    "), "};", ""]
+    out.append("/* Its flags: cell i in bit i % 8 of byte i / 8. */")
+    out.append(f"static const uint8_t {pid}_lut_flags[{len(flags)}] = {{")
+    out += [_block(flags, 16, "    ", lambda v: f"0x{v:02x}"), "};", ""]
     out.append(f"static const epi_ink_t {pid}_inks[{len(p.ink_names)}] = {{")
     for name, code in zip(p.ink_names, p.codes):
         nominal, measured = entries[name]
@@ -347,6 +355,8 @@ def render_panel(t: Derived) -> tuple[str, str]:
         for k, v in zip(("lstar0", "a0", "b0", "lstar_count", "a_count", "b_count"), I["cast_field"]):
             out.append(f"            .{k} = {v},")
         out.append(f"            .offsets = {pid}_cast_field_q8,\n        }},")
+    out.append(f"    .lut_nodes = {pid}_lut_nodes,")
+    out.append(f"    .lut_flags = {pid}_lut_flags,")
     out += ["};", ""]
 
     out.append(f"const epi_panel_t epi_panel_{pid} = {{")

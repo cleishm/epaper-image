@@ -38,6 +38,7 @@
  * run under ctest, ideally with -fsanitize=address,undefined.
  */
 #include "epaper_image.h"
+#include "epi_panel_tables.h"
 
 #include <float.h>
 #include <math.h>
@@ -1104,7 +1105,7 @@ static void fuzz_colour(int iters) {
          * storage. The cancel point comes from the iteration, not the RNG, so the inks
          * and conversions drawn are the same as without it. */
         if (it % 3 == 0) {
-            pc.cancel_at = 1 + (unsigned)it * 97u % 360u;
+            pc.cancel_at = 1 + (unsigned)it * 97u % EPI_COLOUR_PROGRESS_TOTAL;
             const epi_err_t c = epi_colour_panel_init(&g, store + mis, need, &p, &why);
             CHECK(!pc.bad, "progress callback saw a wrong done, total or ctx");
             CHECK(

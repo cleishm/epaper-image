@@ -258,6 +258,8 @@ void test_converter_corrupt_tables(void) {
     COLOUR_CASE(col, true, t.lstar_max = 100 * 256);
     COLOUR_CASE(col, false, t.lstar_max = 100 * 256 + 1);
     COLOUR_CASE(col, true, t.black_xyz[1] = 0);
+    COLOUR_CASE(col, false, t.lut_nodes = NULL);
+    COLOUR_CASE(col, false, t.lut_flags = NULL);
     COLOUR_CASE(col, false, t.black_xyz[1] = -1);
     COLOUR_CASE(col, false, t.black_xyz[1] = t.white_xyz[1]);
     for (int i = 0; i < 3; i++) {

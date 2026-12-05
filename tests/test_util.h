@@ -149,6 +149,20 @@ static inline void fill_hue_ramp(epi_rgb_t* img, int w, int h) {
 #define EPI_TEST_LOW_MEMORY 0
 #endif
 
+/* 0 where the heap is too small for a colour panel built from inks, which is
+ * about 300 KB with its colour lookup table (the ESP-IDF test app without PSRAM).
+ * The tests that build one are then ignored. Such targets use generated panels. */
+#ifndef EPI_TEST_INK_COLOUR_PANELS
+#define EPI_TEST_INK_COLOUR_PANELS 1
+#endif
+
+#define SKIP_UNLESS_INK_COLOUR_PANELS()                                                                                \
+    do {                                                                                                               \
+        if (!EPI_TEST_INK_COLOUR_PANELS) {                                                                             \
+            TEST_IGNORE_MESSAGE("no heap for a colour panel built from inks");                                         \
+        }                                                                                                              \
+    } while (0)
+
 static inline epi_config_t config(const epi_panel_t* p, uint16_t w, uint16_t h) {
     epi_config_t c;
     memset(&c, 0, sizeof c);
