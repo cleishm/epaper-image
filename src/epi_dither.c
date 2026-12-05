@@ -2,18 +2,18 @@
  * Stage S7: see epi_dither.h and docs/design.md, "Error diffusion".
  *
  * Integer only. Linear RGB, the working value, the error and OKLab
- * are Q16 in int32; products are formed in int64 and narrowed with
+ * are Q16 in int32. Products are computed in int64 and narrowed with
  * epi_round_shift (round half away from zero).
  *
  * Error memory: one row of (width + 2·EPI_DITHER_ERR_PAD) Q16 triples plus a
- * carry. A cell ahead of the scan holds the current row, one behind it the
- * row below; the taps of the pixel at x, direction d, are
+ * carry. A cell ahead of the scan stores the current row, and a cell behind it
+ * stores the row below. The taps of the pixel at x, direction d, are
  *
  *   E[x + d] += p0;  E[x − d] += p1;  E[x] = carry + p2;  carry = p3;
  *
- * Taps that fall outside the image land in the padding, which is never read
- * as a pixel and is zeroed at the end of the row, or stay in the last carry,
- * so out-of-image error is dropped without branches.
+ * Taps that fall outside the image go into the padding or stay in the last
+ * carry. The padding is never read as a pixel and is zeroed at the end of the
+ * row. So out-of-image error is dropped without branches.
  */
 #include "epi_dither.h"
 
@@ -57,7 +57,7 @@ static inline uint32_t absdiff30(int32_t a, int32_t b) {
  * Each difference is then below 2^31, each square below 2^62 and the
  * distance below 3·2^62 < 2^64, formed exactly in uint64. A partial sum
  * that already reaches best_d means the full distance does too, so the ink
- * cannot be taken (the test is strict) and the rest of its sum is skipped. */
+ * cannot be chosen (the test is strict) and the rest of its sum is skipped. */
 static inline unsigned nearest_ink(const epi_dither_ctx_t* ctx, const int32_t lab[3]) {
     const epi_colour_tables_t* tb = epi_colour_tables(ctx->tables);
     unsigned best = 0;
@@ -107,7 +107,7 @@ void epi_dither_damp_coeffs(const epi_colour_tables_t* tb, const int32_t t[3], i
     oklab_q16(tb, t, lab);
     /* wc = C/.04 = 25·C, exact in Q16, saturating at 1 once C ≥ 2622
      * ((65536 + 24)/25). epi_hypot_q rounds sqrt(n), n = a² + b², to
-     * nearest, so C ≥ 2622 iff n > 2621.5², i.e. n ≥ WC_SAT_N: the root is
+     * nearest, so C ≥ 2622 iff n > 2621.5², i.e. n ≥ WC_SAT_N. The root is
      * only needed below that. */
     uint64_t ua = epi_abs32(lab[1]);
     uint64_t ub = epi_abs32(lab[2]);
@@ -122,7 +122,7 @@ void epi_dither_damp_coeffs(const epi_colour_tables_t* tb, const int32_t t[3], i
 }
 
 /*
- * e′ = e − kl·lum − kc·(e − lum), lum = (e·n̂)·n̂; one rounding per channel.
+ * e′ = e − kl·lum − kc·(e − lum), lum = (e·n̂)·n̂. One rounding per channel.
  * Exported for the host tests (declared in epi_dither.h).
  */
 void epi_dither_damp(const epi_colour_tables_t* tb, const int32_t e[3], int32_t kl, int32_t kc, int32_t out[3]) {
@@ -136,10 +136,10 @@ void epi_dither_damp(const epi_colour_tables_t* tb, const int32_t e[3], int32_t 
     }
 }
 
-/* Out of line on purpose: inlined into epi_dither_row's loop it costs more
- * than the call (register pressure; measured on Xtensa). Under WebAssembly
- * it is inlined: an interpreter pays for the call and for passing parts
- * through memory, and has no registers to run out of. */
+/* Out of line on purpose. Inlined into epi_dither_row's loop, it costs more
+ * than the call (register pressure, measured on Xtensa). Under WebAssembly
+ * it is inlined. There, an interpreter has the cost of the call and of passing
+ * parts through memory, and has no registers to run out of. */
 #if defined(__wasm__)
 #define EPI_FS_SPLIT EPI_ALWAYS_INLINE
 #else
@@ -155,7 +155,7 @@ static EPI_FS_SPLIT void fs_split(int32_t e, int32_t parts[4]) {
     const uint32_t m = epi_abs32(e);
     if (m < (UINT32_C(1) << 28)) {
         /* epi_round_shift(k·e, 4) is ±((k·|e| + 8) >> 4) with the sign of
-         * e; for |e| < 2^28 every term fits 32 bits (7·|e| + 8 < 2^31), so
+         * e. For |e| < 2^28 every term fits 32 bits (7·|e| + 8 < 2^31), so
          * these are the same values as the 64-bit path below. */
         const int32_t q7 = (int32_t)((7u * m + 8u) >> 4);
         const int32_t q3 = (int32_t)((3u * m + 8u) >> 4);
@@ -242,7 +242,7 @@ void epi_dither_row(epi_dither_ctx_t* ctx, const int32_t (*target_lin_q16)[3], u
 /* Band of t (Q16) outside which ss(cbrt(t), .90, .97) is exactly 0 or 1:
  * cbrt(.72) = .8963 < .90 and cbrt(.92) = .9726 > .97, with margins of 170+
  * LSB against epi_cbrt_q16's ≤ 1 LSB error (the exact bounds are .729 and
- * .9127). Outside it the cbrt is skipped; the result is unchanged. */
+ * .9127). Outside it the cbrt is skipped. The result is unchanged. */
 #define GREY_SS_LO 47185 /* floor(.72 · 2^16) */
 #define GREY_SS_HI 60294 /* ceil(.92 · 2^16) */
 
@@ -264,8 +264,8 @@ int32_t epi_dither_grey_cutl(int32_t t) {
 /* Nearest level in cbrt(Y): the first i with v ≤ level_thr[i], else the
  * lightest (binary search; thresholds increase). Equal to argmin over i of
  * |cbrt(v) − cbrt(y_i)| with ties to the darker level, because cbrt is
- * monotone and each threshold is the floored midpoint (epi_panel_tables.h);
- * v < 0 lands on the darkest and v > 1 on the lightest with no special case. */
+ * monotone and each threshold is the floored midpoint (epi_panel_tables.h).
+ * v < 0 maps to the darkest and v > 1 to the lightest, with no special case. */
 static inline unsigned nearest_level(const epi_grey_tables_t* tb, int32_t v) {
     unsigned lo = 0, hi = tb->base.ink_count - 1u;
     while (lo < hi) {
@@ -291,10 +291,10 @@ static inline unsigned nearest_level(const epi_grey_tables_t* tb, int32_t v) {
  *
  *   c = ((t − y_g)·2^16 + ⌊gap/2⌋) / gap, uint32 division rounded to
  *   nearest (ties up). The numerator is at most 65535·2^16 + 32768 < 2^32,
- *   and c ≤ 65535. Rounding (not flooring) makes the identity band exact:
- *   c·gap lies in (k·2^16 − gap/2, k·2^16 + gap/2] for k = t − y_g, which
- *   for gap < 2^16 is inside (k·2^16 − 2^15, k·2^16 + 2^15), and gap = 2^16
- *   gives c = k; so t′ = t wherever c′ = c. With a floored c, gaps over 2^15
+ *   and c ≤ 65535. Rounding (not flooring) makes the identity band exact.
+ *   c·gap is in (k·2^16 − gap/2, k·2^16 + gap/2] for k = t − y_g. For
+ *   gap < 2^16 this is inside (k·2^16 − 2^15, k·2^16 + 2^15), and gap = 2^16
+ *   gives c = k. So t′ = t wherever c′ = c. With a floored c, gaps over 2^15
  *   (every 2-level panel) would give t′ = t − 1 for about half the band.
  *
  *   t′ = y_g + epi_round_shift(c′·gap, 16).
@@ -329,7 +329,7 @@ int32_t epi_dither_grey_toe_q16(int32_t c) {
     return (int32_t)epi_round_shift(s * s * inner, 48);
 }
 
-/* Gap of t: the g with y_g <= t < y_{g+1}, binary search on level_y; the
+/* Gap of t: the g with y_g <= t < y_{g+1}, by binary search on level_y. The
  * caller ensures y_0 <= t < y_last. */
 static inline unsigned toe_gap(const epi_grey_tables_t* tb, int32_t t) {
     unsigned lo = 0, hi = tb->base.ink_count - 2u;

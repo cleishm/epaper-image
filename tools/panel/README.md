@@ -15,7 +15,7 @@ Frames come from the library's command-line tool, `tools/convert` (built with
 the library; see the top-level README). It writes the packed frame that the
 panel is sent. `send.py` checks the frame and sends it as it is. Nothing is
 resampled or colour-converted on the way. The firmwares read it with idfxx's
-`write_inks`, which takes the frames convert writes.
+`write_inks`, which accepts the frames that convert writes.
 
 ```
 firmware-e1004/        E1004 ESP-IDF project
@@ -30,7 +30,7 @@ tests/                 pytest, no device needed
 
 - A reTerminal E1004 on USB (CH34x USB-UART bridge to the ESP32-S3's UART0;
   on macOS it appears as `/dev/cu.wchusbserial*`).
-- ESP-IDF 5.5 or later (built and tested with v6.1). The build gets
+- ESP-IDF 5.5 or later (built and tested with v6.1). The build downloads
   [idfxx](https://github.com/cleishm/idfxx) from the component registry, so the
   first build needs network access (or a component-manager cache hit).
 - Python 3 with pyserial, in this tool's venv (`tools/panel/.venv`):
@@ -95,7 +95,7 @@ measured by the device. A send takes about 45 s: ~14 s transfer, ~30 s refresh
 **Orientation.** `convert --rotate` renders in landscape (1600x1200), then
 rotates the frame to the native portrait layout. It rotates the same way as
 `idfxx::gfx::rotated` with `rotation::cw90` (the e1004_demo's landscape mode):
-landscape pixel (x, y) goes to native (y, 1599 - x). View the panel turned a
+landscape pixel (x, y) maps to native (y, 1599 - x). View the panel turned a
 quarter turn clockwise from native, that is, with its native top edge on your
 right. Without `--rotate`, view it with the native top edge up.
 
@@ -103,10 +103,10 @@ right. Without `--rotate`, view it with the native top edge up.
 
 The E1004 uses UART0 of the ESP32-S3, through the board's CH34x bridge, at
 **921600 baud, 8N1, no flow control**. (The EE05 uses its native USB port
-instead. See [EE05](#ee05).) At 2 Mbaud, bytes sent from host to device never
-arrived, although device to host worked. 921600 is reliable. The baud is `BAUD`
+instead. See [EE05](#ee05).) At 2 Mbaud, bytes sent from host to device do not
+arrive, although device to host works. 921600 is reliable. The baud is `BAUD`
 in `firmware-e1004/main/main.cpp` and `DEFAULT_BAUD` in `send.py`. The console
-shares the port: the ROM and bootloader print at 115200, the app switches to
+shares the port. The ROM and bootloader print at 115200. The app switches to
 921600 in `app_main`, and logging is limited to warnings and errors.
 
 **Device to host.** Every protocol message is one text line that ends in `\n`
@@ -117,10 +117,10 @@ because junk received at the wrong baud can come before it.
 | Message | Meaning |
 | --- | --- |
 | `@epi ready` | Idle, waiting for a header. Sent at boot, on every return to idle, and in reply to a ping. |
-| `@epi ok <n>` | Header accepted (`n` = 0) or payload received up to byte offset `n`; send the next chunk. |
+| `@epi ok <n>` | Header accepted (`n` = 0) or payload received up to byte offset `n`. Send the next chunk. |
 | `@epi crc ok` | All bytes received and the CRC32 matches. |
-| `@epi done <ms>` | Frame shown; `ms` is the panel refresh time. |
-| `@epi err <text>` | Failure; the device drains input until the line is quiet for 250 ms, then sends `@epi ready`. |
+| `@epi done <ms>` | Frame shown. `ms` is the panel refresh time. |
+| `@epi err <text>` | Failure. The device drains input until the line is quiet for 250 ms, then sends `@epi ready`. |
 
 **Host to device.** The device scans the byte stream for a 4-byte magic and
 never assumes alignment:
@@ -132,11 +132,11 @@ never assumes alignment:
   The header is 16 bytes in total:
   `struct.pack("<4sHHII", b"EPI1", w, h, len, crc)`.
 - The magic's 4th byte is the frame format: `EPI1` E1004 colour6 (above),
-  `EPI2` EE05 mono, `EPI3` EE05 grey4 (same 12 header bytes; see
+  `EPI2` EE05 mono, `EPI3` EE05 grey4 (same 12 header bytes, see
   [EE05](#ee05)). A firmware replies `@epi err header ...` to a format it
   does not show (for example an E1004 frame sent to the EE05), then drains.
 
-**Payload.** This is the panel's native frame, as `write_inks` takes it in
+**Payload.** This is the panel's native frame, as `write_inks` accepts it in
 colour6 mode: 1200 wide x 1600 tall, row-major, 4 bits per pixel, two pixels
 per byte with the **high nibble the left (even-x) pixel**, 600 bytes per row,
 960000 bytes. Nibbles are panel codes: black 0, white 1, yellow 2, red 3,
@@ -158,10 +158,10 @@ a magic can never appear inside a valid payload.
    `write_inks`, which fills its framebuffer a band of rows at a time, and
    prints nothing else in the meantime. If a chunk does not complete within 3 s,
    the device replies `@epi err timeout at offset <n>` (the chunk's start).
-4. `write_inks` rejects a band holding a nibble that is 4 or greater than 6.
+4. `write_inks` rejects a band that has a nibble that is 4 or greater than 6.
    The device still receives the rest of the payload, acking as usual. After
    the last chunk, it compares the CRC32 (`@epi crc ok` or
-   `@epi err crc mismatch ...`), so a corrupted transfer gives its CRC
+   `@epi err crc mismatch ...`), so a corrupted transfer reports its CRC
    mismatch. If the CRC matches but a band was rejected, it then replies
    `@epi err inks: ...`.
 5. The device wakes the panel if it is asleep, writes the frame and refreshes
@@ -173,7 +173,7 @@ On any error the host may resend from step 1 (`--retries`). Errors after
 `@epi crc ok` (invalid ink code, panel failure) are not retried. The device RX
 buffer is 16 KiB (one chunk plus margin).
 
-If the port gives an error while the host waits for `@epi ready` (a USB device
+If the port returns an error while the host waits for `@epi ready` (a USB device
 that re-enumerated after a reset), the host closes and reopens it.
 
 ## EE05
@@ -213,7 +213,7 @@ DTR/RTS false. Never open the port right after a replug.
 As for the E1004, `sdkconfig` and `dependencies.lock` are not committed. The
 image is about 256 KiB (83% of the app partition free). The firmware assumes
 only 4 MB of flash and no PSRAM (like the idfxx `ee05_demo`). Its two
-framebuffers (48 KB mono, 96 KB grey4) live in internal RAM.
+framebuffers (48 KB mono, 96 KB grey4) are in internal RAM.
 
 ### Send
 
@@ -238,7 +238,7 @@ $PY tools/panel/send.py --panel ee05 --mode grey4 frame cmp.bin
   to use.
 - `frame FRAME.bin`: frames are sent as they are.
 - `convert --rotate` renders in portrait (480x800) and rotates the frame the
-  same way as the E1004's landscape frames: portrait (x, y) goes to native
+  same way as the E1004's landscape frames. Portrait (x, y) maps to native
   (y, 479 - x). View the panel a quarter turn clockwise from native, with its
   native top edge on your right.
 - `convert --compare`: as on the E1004, four 400x240 cells (240x400 with
@@ -265,17 +265,17 @@ with these differences:
   at WARN). The firmware installs the USB-Serial-JTAG driver with a 16 KiB RX
   ring and routes stdio through it, so a stray log line cannot be written into
   the middle of a protocol line. A protocol line inside a log line is still
-  found, because the host takes the text after the last `@epi `. The driver
+  found, because the host reads the text after the last `@epi `. The driver
   drops received bytes if its RX ring is full. The per-chunk acks keep at most
   one 4096-byte chunk in flight. Lines to a host that is not reading time out
-  rather than block. Opening the port may reset the XIAO: the USB-Serial-JTAG
+  rather than block. Opening the port may reset the XIAO. The USB-Serial-JTAG
   resets the chip when RTS is asserted with DTR low, which can happen
   transiently while the port's control lines are being deasserted. The host
-  waits for `@epi ready` as for the E1004. It reopens the port if the port gives
-  an error during that wait (not mid-transfer).
+  waits for `@epi ready` as for the E1004. It reopens the port if the port
+  returns an error during that wait (not mid-transfer).
 - **Header**: the same 16 bytes, magic `EPI2` (mono) or `EPI3` (grey4), width
   800, height 480, length 48000 (mono) or 96000 (grey4).
-- **Payload** (convert's frames, as `write_inks` takes them, read into the
+- **Payload** (convert's frames, as `write_inks` accepts them, read into the
   idfxx framebuffers):
   - mono: 48000 bytes, row-major, 100 bytes per row, bit 7 the leftmost
     pixel. A **set bit is white** and a cleared bit is black, so the bit is the
@@ -288,19 +288,20 @@ with these differences:
     value is a valid pixel pattern. The device checks only the CRC. (Unlike the
     E1004's, these payloads can contain the magic bytes. This is harmless,
     because the device never scans for a magic inside a payload.)
-- **Display**: mono frames: wake, mono mode, write, full refresh (the
-  controller's OTP full waveform), deep sleep. Grey4 frames: wake, then a
-  fixed scrub in mono mode, then gray4 mode, write, refresh with the driver's
-  4-grey waveform, deep sleep. The scrub is a full refresh to black, then
-  `clear()` and a full refresh to white. The black frame fills the controller's
-  previous-image plane, so the white refresh gives every pixel the deep
-  black-to-white erase rather than white-to-white. The scrub makes each grey
-  frame start from the same state, whatever was shown before. It does not
-  remove ghosting from content held on the panel for a long time (see the
-  driver's README), so do grey calibration shots on a panel that has not held
-  one image for long. A mono frame after a grey frame shows no visible ghost, so
-  the firmware scrubs before grey frames only. `@epi done <ms> total <ms>` gives
-  the frame's own refresh, and wake to sleep.
+- **Display**: for a mono frame, the steps are wake, mono mode, write, full
+  refresh (the controller's OTP full waveform) and deep sleep. For a grey4
+  frame, they are wake, a fixed scrub in mono mode, gray4 mode, write, refresh
+  with the driver's 4-grey waveform and deep sleep. The scrub is a full refresh
+  to black, then `clear()` and a full refresh to white. The black frame fills
+  the controller's previous-image plane, so the white refresh applies the deep
+  black-to-white erase to every pixel, rather than white-to-white. The scrub
+  makes each grey frame start from the same state, whatever was shown before.
+  It does not remove ghosting from content shown on the panel for a long time
+  (see the driver's README), so do grey calibration shots on a panel that has
+  not shown one image for long. A mono frame after a grey frame shows no
+  visible ghost, so the firmware scrubs before grey frames only.
+  `@epi done <ms> total <ms>` reports the frame's own refresh time and the time
+  from wake to sleep.
 
 ### Waveforms
 

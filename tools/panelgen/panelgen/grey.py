@@ -1,16 +1,16 @@
 """Grey calibrations as const C: the tables epi_grey_panel_init builds at
 runtime (src/epi_grey_panel.c), computed offline by the same rules.
 
-The C derives everything at init (design.md "Fixed-point arithmetic and determinism"): level Y in integers from the
-constant sRGB tables; thresholds and the Gaussian kernel in double with
+The C derives everything at init (design.md "Fixed-point arithmetic and determinism"). It computes level Y in
+integers from the constant sRGB tables. It computes the thresholds and the Gaussian kernel in double with
 + - * / plus the library's epi_cbrt_d and epi_exp_d (src/epi_math.c). Python
 floats are IEEE doubles and CPython does not contract a*b + c into an FMA, so
 the double parts below are a transcription of the C, operation for operation
-and in the same order; the integer parts are exact. The equivalence gate
+and in the same order. The integer parts are exact. The equivalence gate
 (tests/test_grey.py) compiles the generated file with the library and checks
 the tables against epi_grey_panel_init byte for byte.
 
-Input: a levels JSON (the panel-photo calibration's output): one entry per mode, keyed <ident>_<mode>, each with
+Input: a levels JSON (the panel-photo calibration's output). It has one entry per mode, keyed <ident>_<mode>, each with
 `nominal`, `perceived` (measured sRGB8, darkest first), `codes` and a
 `photocal` metadata block.
 """
@@ -57,7 +57,7 @@ def _dfrom(u: int) -> float:
 
 
 def _f32(x: float) -> float:
-    """A float value as C's `float` holds it (then widened to double)."""
+    """A float value as C's `float` stores it (then widened to double)."""
     return struct.unpack("<f", struct.pack("<f", x))[0]
 
 
@@ -303,7 +303,7 @@ def _photocal_meta(ident: str, entry: dict, placeholder: bool) -> dict:
 
 def _levels_arg(path: Path) -> str:
     """How the header names the JSON: repo-relative if inside the repo, else
-    the bare file name (so a temp path never lands in the output)."""
+    the bare file name (so a temp path never appears in the output)."""
     p = path.resolve()
     try:
         return str(p.relative_to(REPO))

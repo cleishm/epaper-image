@@ -225,9 +225,9 @@ void test_math_cbrt_q16(void) {
     );
 }
 
-/* Full monotonicity over every non-negative int32 (oracle-free; odd
- * symmetry extends it to negatives). ~2^31 calls: about 1.5 s at -O3 and
- * 10 s at -O0 on a desktop, far longer on a device, so other runners
+/* Full monotonicity over every non-negative int32 (oracle-free, and odd
+ * symmetry extends it to negatives). It makes ~2^31 calls: about 1.5 s at -O3
+ * and 10 s at -O0 on a desktop, and far longer on a device. So other runners
  * (ESP-IDF, Node) can build with -DEPI_TEST_EXHAUSTIVE=0 to skip it. */
 #ifndef EPI_TEST_EXHAUSTIVE
 #define EPI_TEST_EXHAUSTIVE 1
@@ -305,7 +305,7 @@ static void check_hypot(int32_t a, int32_t b) {
     int ok;
     if (got == INT32_MAX) {
         /* Either the nearest value or saturated: (INT32_MAX + ½)² − ¼ ≥ n is
-         * the nearest case; otherwise the true value is larger. */
+         * the nearest case. Otherwise the true value is larger. */
         ok = n > r * r - r;
     } else {
         /* Nearest: r² − r < n ≤ r² + r. */
@@ -553,7 +553,7 @@ static void two_prod(double a, double b, double* p, double* e) {
 }
 
 /* |y − cbrt(x)| in ulps of y, for y close to the root: one Newton step from y,
- * with y³ − x carried exactly enough to resolve far less than an ulp. */
+ * with y³ − x computed precisely enough to resolve far less than an ulp. */
 static double cbrt_err_ulp(double x, double y) {
     double y2, y2_err, y3, y3_err;
     two_prod(y, y, &y2, &y2_err);
@@ -618,8 +618,8 @@ void test_math_cbrt_d(void) {
 
 /* ---- epi_exp_d ----
  * The contract is ≤ 1 ulp where the result is normal. epi_exp_d is
- * faithful, not correctly rounded: it differs from macOS libm by 1 ulp in
- * ~10% of values, and an offline exact (Python Decimal) check of 1000 such
+ * faithful, not correctly rounded. It differs from macOS libm by 1 ulp in
+ * ~10% of values. An offline exact (Python Decimal) check of 1000 such
  * differences in [−64, 0] found libm the correctly rounded one in 993.
  * The Gaussian kernel's −i²/2σ² is checked densely over [−64, 0]; the sweep
  * covers every normal result. */
@@ -707,7 +707,7 @@ void test_math_sin(void) {
     uint64_t s = 0x9E3779B97F4A7C15u;
     double worst = 0.0;
     unsigned long differ = 0, n = 0;
-    /* Every Lanczos argument is x·π with |x| < 3 (and x/3·π); sweep that
+    /* Every Lanczos argument is x·π with |x| < 3 (and x/3·π). Sweep that
      * range densely, then random arguments over the whole domain. */
     for (long i = -3000000; i <= 3000000; i++) {
         double x = ((double)i / 1000000.0) * 0x1.921fb54442d18p+1;

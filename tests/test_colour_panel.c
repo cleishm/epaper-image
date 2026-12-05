@@ -115,8 +115,8 @@ static const epi_neutral_knot_t el133_neutral[14] = {
     {93.4f, 0.0f, 0.0f},
 };
 
-/* The grid of tools/panelgen/measurements/el133uf1-cast-field-2026-11-27.json; its offsets are the generated
- * panel's, which test_colour_panel_el133uf1 holds to the JSON's by the ID. */
+/* The grid of tools/panelgen/measurements/el133uf1-cast-field-2026-11-27.json. Its offsets are the generated
+ * panel's. test_colour_panel_el133uf1 checks, through the panel ID, that they equal the JSON's. */
 static const epi_cast_field_t* el133_field(void) {
     static epi_cast_field_t f = {30, -20, -50, 15, 15, 25, NULL};
     f.offsets = epi_colour_tables(epi_panel_el133uf1.tables)->cast_field.offsets;
@@ -600,7 +600,7 @@ void test_colour_panel_rejections(void) {
 
 #define WHITE_REASON "lightest measured ink is not the white ink"
 
-/* The black ink is the darkest measured; its nominal colour must be the darkest
+/* The black ink is the darkest measured. Its nominal colour must be the darkest
  * nominal too. */
 void test_colour_panel_black_is_darkest_nominal(void) {
     /* A yellow measured dark and near neutral, just below the real black: accepted
@@ -636,7 +636,7 @@ static const char* init_reason(storage_t* st, const epi_ink_t* inks, size_t n) {
     return why;
 }
 
-/* The white ink is the lightest measured; its nominal colour must be the lightest
+/* The white ink is the lightest measured. Its nominal colour must be the lightest
  * nominal too. */
 void test_colour_panel_white_is_lightest_nominal(void) {
     /* A pale yellow, measured lighter than the white, nominally yellow. */

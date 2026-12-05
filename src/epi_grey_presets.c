@@ -1,7 +1,7 @@
 /*
  * Every grey panel's presets, runtime or generated (docs/design.md, "Grey
- * panels"). Their own translation unit, so a const grey panel, which references
- * them, does not link epi_grey_panel_init.
+ * panels"). They have their own translation unit, so a const grey panel that
+ * references them does not link epi_grey_panel_init.
  */
 #include "epaper_image.h"
 #include "epi_panel_tables.h"

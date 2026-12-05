@@ -39,7 +39,7 @@ static uint32_t float_bits(float f) {
     return u;
 }
 
-/* -0 as +0: the two compare equal, so they are the same knot. */
+/* Writes -0 as +0. The two compare equal, so they are the same knot. */
 static uint8_t* put_knot_value(uint8_t* p, float f) {
     const uint32_t u = float_bits(f);
     return put_u32(p, u == 0x80000000u ? 0u : u);

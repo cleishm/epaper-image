@@ -21,7 +21,7 @@
     "epaper-image: floating-point expressions must be evaluated at their own precision (FLT_EVAL_METHOD 0); output would not be deterministic (x87 excess precision or -ffast-math?)"
 #endif
 
-/* Fused multiply-add contraction. Clang defines __GNUC__ too: test it first. */
+/* Fused multiply-add contraction. Clang also defines __GNUC__, so test for Clang first. */
 #if defined(__clang__)
 #pragma STDC FP_CONTRACT OFF
 #elif defined(_MSC_VER)

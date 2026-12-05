@@ -8,8 +8,8 @@ Usage (see README.md for the wire protocol):
     send.py frame FRAME.bin     a packed frame written by tools/convert
     send.py test                ink (or grey level) bars, in panel-code order
 
-FRAME.bin is convert's OUTPUT for the matching panel: --panel e1004 takes
-`convert --panel el133uf1`, --panel ee05 --mode mono `gdey075t7-mono`,
+FRAME.bin is convert's OUTPUT for the matching panel. --panel e1004 accepts
+`convert --panel el133uf1`, --panel ee05 --mode mono `gdey075t7-mono`, and
 --mode grey4 `gdey075t7-grey4`. Frames are sent as they are.
 
 Common flags: --panel, --mode, --port, --baud, --out PATH (write the payload
@@ -77,7 +77,7 @@ _E1004_BAD = bytes(0 if (b >> 4) in INK_CODES.values() and (b & 15) in INK_CODES
 
 
 def check_e1004(frame: bytes, label: str = "frame") -> None:
-    """Reject a byte holding a nibble that is not an ink code."""
+    """Reject a byte that has a nibble that is not an ink code."""
     flags = frame.translate(_E1004_BAD)
     first = flags.find(1)
     if first >= 0:
@@ -104,7 +104,7 @@ def e1004_test_frame() -> bytes:
     native top edge at the viewer's right), so horizontal bands from the
     native bottom up."""
     codes = sorted(INK_CODES.values())
-    bar = NATIVE_H // len(codes)  # 266 landscape columns per bar; the last takes the rest
+    bar = NATIVE_H // len(codes)  # 266 landscape columns per bar. The last bar also gets the rest.
     rows = []
     for y in range(NATIVE_H):
         c = codes[min((NATIVE_H - 1 - y) // bar, len(codes) - 1)]
@@ -189,8 +189,8 @@ class Link:
         self.ser.port = port
         self.ser.baudrate = baud
         self.ser.timeout = 0.05
-        # Deassert both: on the usual auto-reset circuit this leaves EN and
-        # IO0 high. Some boards still reset on open; wait_ready copes.
+        # Deassert both. On the usual auto-reset circuit, this keeps EN and
+        # IO0 high. Some boards still reset on open, and wait_ready handles that.
         self.ser.dtr = False
         self.ser.rts = False
         self.ser.open()
@@ -238,7 +238,7 @@ class Link:
                     self.buf = self.buf[-4096:]
 
     def expect(self, want, timeout: float, what: str, skip=("ready",)) -> str:
-        """Wait for a message accepted by want(msg); raise on err or timeout."""
+        """Wait for a message accepted by want(msg). Raise on err or timeout."""
         deadline = time.monotonic() + timeout
         while True:
             left = deadline - time.monotonic()
@@ -345,7 +345,7 @@ def detect_port(panel: str, comports=None, exists=os.path.exists, globber=glob.g
     """The serial port for the panel when --port is not given.
 
     E1004 (CH34x bridge): DEFAULT_PORT if present, else the single
-    /dev/cu.wchusbserial* device; with none, DEFAULT_PORT (opening it then
+    /dev/cu.wchusbserial* device. With none, DEFAULT_PORT (opening it then
     fails as before). EE05 (XIAO ESP32-S3 native USB-Serial-JTAG, macOS
     /dev/cu.usbmodem*): the single port with Espressif's USB-Serial-JTAG
     VID:PID, else the single /dev/cu.usbmodem* (or Linux /dev/ttyACM*)

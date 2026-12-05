@@ -23,7 +23,7 @@ the panel.
   grain.
 - **Resizing to panel size.** Box, bilinear, bicubic and Lanczos3 filters in
   fixed point, with cover and fit layouts.
-- **Output formats.** The converter gives one ink code per byte. From those codes,
+- **Output formats.** The converter produces one ink code per byte. From those codes,
   `epi_pack_row` makes rows packed at 4, 2 or 1 bits per pixel, and `epi_preview_*`
   makes an RGB preview in the inks' measured or nominal colours.
 
@@ -39,10 +39,10 @@ Each panel's calibration is an `epi_panel_t` named after the panel:
 
 Each calibration has named presets, and the first is the default. To use one,
 set `epi_config_t`'s `intent` to `epi_panel_preset(panel, "Soft")` (any case),
-which returns the default for a NULL name and NULL (also the default) for a
-name the panel lacks. For other settings, copy a preset's `epi_intent_t`, change
-the values you want and pass a pointer to the copy. Starting from zero is a
-trap: vibrance 0 removes colour (1 is off).
+which returns the default for a NULL name. For a name the panel doesn't have,
+it returns NULL, which also selects the default. For other settings, copy a
+preset's `epi_intent_t`, change the values you want and pass a pointer to the
+copy. Don't start from zero: vibrance 0 removes colour (1 is off).
 
 The EL133UF1's calibration includes a colour correction: without it, mixed
 colours come out slightly yellow, most visibly blues, greens, skies and skin.
@@ -186,19 +186,19 @@ done:
 ```
 
 After every push, keep popping until `pop` stops returning `EPI_OK`. Output rows
-come out later than the input rows that produce them, and the last push releases
-the rest. If an image is already panel-sized, skip the resampler and push its
+come out later than the input rows that produce them. The last push makes the
+remaining rows ready. If an image is already panel-sized, skip the resampler and push its
 rows straight to the converter.
 
 ### One conversion, a preview and a frame
 
-A preview is a separate step from conversion. The converter gives ink codes, and
-both the preview and the frame come from those codes, so an app that shows a
-preview on an LCD and sends the frame to the device needs to convert only once.
-For a quick draft at a reduced size, pop with `epi_converter_pop_undithered`
-instead: it gives the colours the dither aims for, with no dots. As each row of
-codes pops, push it to `epi_preview_*` and pack it with `epi_pack_row`, as in
-this outline:
+A preview is a separate step from conversion. The converter produces ink codes,
+and both the preview and the frame are made from those codes. So an app that
+shows a preview on an LCD and sends the frame to the device needs to convert
+only once. For a quick draft at a reduced size, pop with
+`epi_converter_pop_undithered` instead. It returns the dither's target colours,
+with no dots. As each row of codes pops, push it to `epi_preview_*` and pack it
+with `epi_pack_row`, as in this outline:
 
 ```c
 epi_config_t ccfg = {
@@ -207,7 +207,7 @@ epi_config_t ccfg = {
     .width = panel->width,
     .height = panel->height,
 };
-/* ...set up the resampler and converter as above; `codes` holds one row of
+/* ...set up the resampler and converter as above. `codes` stores one row of
  * panel->width bytes... */
 
 /* The preview, in screen pixels. */
@@ -241,14 +241,14 @@ free(mem); /* after the last row */
 An app can also keep the codes, `panel->height` rows of `panel->width` bytes, to
 make a preview at another size without converting again.
 
-Size the preview in screen pixels, not layout points: a preview 200 points wide on
-a 2x screen should be 400 pixels wide, because a smaller image visibly loses
-detail. A preview needn't be larger than the panel, and the reducer doesn't
+Size the preview in screen pixels, not layout points. For example, a preview 200
+points wide on a 2x screen should be 400 pixels wide, because a smaller image
+visibly loses detail. A preview needn't be larger than the panel, and the reducer doesn't
 enlarge. Sides from 1 up to the panel's are accepted, on each axis, at any ratio.
 
 Reduce with `epi_preview_*` rather than an ordinary image scaler. A scaler averages
-sRGB values, which makes dithered areas too dark: equal black and white dots give
-128 rather than the correct 188. The reducer averages in linear light, as the eye
+sRGB values, which makes dithered areas too dark. For example, equal black and
+white dots average to 128 rather than the correct 188. The reducer averages in linear light, as the eye
 does at a distance.
 
 The library doesn't rotate, because a quarter turn needs the whole frame in memory.
@@ -263,8 +263,8 @@ order:
 ## Memory and performance
 
 The library never allocates memory. Converters, resamplers and preview reducers
-run in workspaces you provide and work row by row, so no workspace has to hold a whole image. A
-converter's workspace size depends only on the panel, the width and
+use workspaces that you provide. They work row by row, so no workspace has to
+store a whole image. A converter's workspace size depends only on the panel, the width and
 `low_memory`. A resampler's also grows with the source size, because shrinking
 an image reads more source pixels for each output pixel. `epi_converter_workspace_size`,
 `epi_resampler_workspace_size` and `epi_grey_panel_size` return exact sizes.
@@ -289,14 +289,14 @@ those.
 ### Untrusted images
 
 The library reads decoded rows, not image files, and every pixel value is valid.
-A bug in parsing a hostile file is up to your decoder, so choose one that is
-hardened for untrusted input. `stb_image`, which `tools/convert` uses, is not.
+Your decoder is responsible for parsing a hostile file safely, so choose one that
+is hardened for untrusted input. `stb_image`, which `tools/convert` uses, is not.
 
 A small file can also declare a huge width and height. The library rejects a
 source over 100 megapixels, or with a side over 65535 pixels. Raise or lower the
 area limit with `max_src_pixels`. You can assign a 32-bit declared size directly
-to `src_width` and `src_height`: they are 32-bit too, so a large or negative value
-can't wrap to a valid size.
+to `src_width` and `src_height`. These fields are 32-bit too, so a large or
+negative value can't wrap to a valid size.
 
 Check the size before decoding, so a hostile file is rejected before your decoder
 allocates memory:
@@ -335,13 +335,13 @@ rows with nothing to clean up. Check a deadline or feed a watchdog there.
   for the panel. Options set the panel (`--panel`, `--list-panels`), a preset
   or individual intent values (`--preset`, `--tone`, `--detail`, `--adapt`,
   `--vibrance`, `--veil`, `--lift`), the layout (`--cover` or `--fit` with
-  `--background`), the resampling filter and rotation, and can save a preview
-  PNG of what the panel will show (`--preview`, `--nominal`), at a fraction of
-  the shown size with `--preview-scale`. `--compare` puts
-  two to four versions into labelled cells of one frame for blind comparison.
-  Run `convert --help` for the full list. It is built when
-  `EPAPER_IMAGE_BUILD_TOOLS` is on. It is a development tool and shouldn't be
-  given untrusted files.
+  `--background`), and the resampling filter and rotation. Options can also save
+  a preview PNG of what the panel will show (`--preview`, `--nominal`), at a
+  fraction of the shown size with `--preview-scale`. `--compare` puts two to
+  four versions into labelled cells of one frame for blind comparison. Run
+  `convert --help` for the full list. It is built when
+  `EPAPER_IMAGE_BUILD_TOOLS` is on. It is a development tool, so don't use it
+  on untrusted files.
 - `tools/panel` shows converted frames on a real panel during development.
   It has ESP-IDF firmware that receives a frame over USB serial, and `send.py`,
   which sends it. See [tools/panel/README.md](https://github.com/cleishm/epaper-image/blob/main/tools/panel/README.md) for the

@@ -1,10 +1,11 @@
 /*
  * Grey panels from measured levels (docs/design.md, "Grey panels").
  *
- * Everything is derived at init, deterministically (design.md "Fixed-point arithmetic and determinism"): level Y
- * in integers from the constant sRGB tables; thresholds, L*min and the
- * Gaussian kernel in double with + − × ÷ plus the library's epi_cbrt_d and
- * epi_exp_d (no libm), each rounded once to its integer format.
+ * Init computes everything, deterministically (design.md "Fixed-point arithmetic
+ * and determinism"). Level Y is computed in integers from the constant sRGB
+ * tables. Thresholds, L*min and the Gaussian kernel are computed in double with
+ * + − × ÷ and the library's epi_cbrt_d and epi_exp_d (no libm). Each is rounded
+ * once to its integer format.
  */
 #include "epaper_image.h"
 #include "epi_fp.h"
@@ -19,7 +20,7 @@
 #include <stdint.h>
 #include <string.h>
 
-/* What the caller's storage holds (placed at its first aligned address). */
+/* The contents of the caller's storage (placed at its first aligned address). */
 typedef struct {
     epi_panel_t panel;
     epi_grey_tables_t tables;
@@ -30,7 +31,8 @@ typedef struct {
 #define GREY_STORAGE_SIZE (sizeof(grey_storage_t) + GREY_ALIGN - 1)
 
 /* Validates cfg and derives each level's Y relative to the last, Q16,
- * rounded once: (Y_i · 2^16 + Y_last/2) / Y_last. NULL when valid, else why not. */
+ * rounded once: (Y_i · 2^16 + Y_last/2) / Y_last. Returns NULL when valid, else
+ * the reason. */
 static const char* derive_levels(const epi_grey_panel_config_t* cfg, int32_t level_y[EPI_MAX_INKS]) {
     if (cfg == NULL) {
         return "config is NULL";
@@ -100,8 +102,8 @@ epi_err_t epi_grey_panel_init(
         return EPI_ERR_WORKSPACE_TOO_SMALL;
     }
     grey_storage_t* s = epi_align_ptr(storage, GREY_ALIGN);
-    /* cfg->levels may alias this storage (re-init from the panel's own inks):
-     * take the levels before the memset. */
+    /* cfg->levels may alias this storage (re-init from the panel's own inks),
+     * so copy the levels before the memset. */
     const size_t n = cfg->level_count;
     epi_ink_t levels[EPI_MAX_INKS];
     memcpy(levels, cfg->levels, n * sizeof levels[0]);

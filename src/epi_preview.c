@@ -1,18 +1,19 @@
 /* Preview reducer and row packer (docs/design.md, "Preview reduction").
  *
- * The reducer lives in the caller's workspace, carved in this order (each block
- * rounded up to EPI_WS_ALIGN; the state is placed at the first aligned address,
- * so the size includes EPI_WS_ALIGN − 1 bytes of slack):
+ * The reducer is stored in the caller's workspace, split into the blocks below,
+ * in order. Each block is rounded up to EPI_WS_ALIGN. The state is placed at
+ * the first aligned address, so the size includes EPI_WS_ALIGN − 1 bytes of
+ * slack.
  *
  *   struct epi_preview     state, incl. the code table
  *   acc                    the dst row being summed, dst_width × 3 uint64
  *   row                    the finished dst row, dst_width × 3 bytes
  *
  * On an axis, source pixel i covers [i·dst, (i+1)·dst) and dst pixel j covers
- * [j·src, (j+1)·src), so a source pixel overlaps at most two dst pixels and the
+ * [j·src, (j+1)·src). So a source pixel overlaps at most two dst pixels, and the
  * overlaps of one dst pixel sum to src. Each acc entry sums
- * linear × xoverlap × yoverlap, at most 2^16 × 65535², and its mean divides by
- * src_width × src_height. Integer-only throughout.
+ * linear × xoverlap × yoverlap, which is at most 2^16 × 65535². Its mean is the
+ * sum divided by src_width × src_height. All arithmetic is integer.
  */
 #include "epaper_image.h"
 #include "epi_math.h"
@@ -27,7 +28,7 @@ struct epi_preview {
     uint32_t src_width, src_height;
     uint32_t dst_width, dst_height;
     uint32_t pushed;  /* source rows accepted */
-    uint32_t filling; /* dst row being summed; ahead of popped while a finished row waits */
+    uint32_t filling; /* dst row being summed. It is ahead of popped while a finished row waits. */
     uint32_t popped;  /* dst rows written */
     uint64_t* acc;
     uint8_t* row;

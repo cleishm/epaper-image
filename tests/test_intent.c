@@ -38,7 +38,7 @@ static int hull_inside(const int32_t xyz[3]) {
     return 1;
 }
 
-/* One flat pixel: base = L*src (as the blur of a flat image gives). */
+/* One flat pixel: base = L*src (as the blur of a flat image produces). */
 typedef struct {
     epi_intent_stages_t st;
     int32_t target[3];
@@ -116,7 +116,7 @@ void test_intent_init_validation(void) {
     TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&ctx, tables(), &hi));
 }
 
-/* Source white lands on paper white (D = 1 at L*src 100) in every preset. */
+/* Source white maps to paper white (D = 1 at L*src 100) in every preset. */
 void test_intent_white(void) {
     const epi_colour_tables_t* t = colour_tables();
     const epi_rgb_t white = {255, 255, 255};
@@ -154,8 +154,8 @@ void test_intent_black(void) {
     }
 }
 
-/* A mid grey: L* is the tone table's value, a* and b* the D = adapt tint;
- * well inside the hull, so S5 leaves it alone. */
+/* A mid grey. L* is the tone table's value, and a* and b* are the D = adapt
+ * tint. It is well inside the hull, so S5 does not change it. */
 void test_intent_mid_grey(void) {
     const epi_rgb_t grey = {119, 119, 119}; /* L*src ≈ 50 */
     for (size_t i = 0; i < epi_panel_el133uf1.preset_count; i++) {
@@ -176,8 +176,8 @@ void test_intent_mid_grey(void) {
 }
 
 /* Saturated sources far outside the hull end exactly inside it, at
- * reduced chroma and with their hue roughly kept; with the cast field too, whose
- * colour may need no move. */
+ * reduced chroma and with their hue roughly kept. The same is true with the cast
+ * field, whose colour may need no move. */
 void test_intent_saturated_ends_inside(void) {
     const epi_rgb_t cols[] = {
         {0, 0, 255}, {255, 0, 0}, {0, 255, 0}, {255, 0, 255}, {0, 255, 255}, {255, 255, 0}, {40, 0, 90}
@@ -308,9 +308,9 @@ void test_intent_row_repeats(void) {
 }
 
 /* With a cache, a row reuses S1's results only for a source colour it has seen and a target only for a colour after
- * S4 it has seen: every pixel matches the pixel computed on its own, with L*src passed or recomputed and from a dirty
- * cache. One colour over many bases gives colours after S4 that differ in L* alone; a palette larger than the caches,
- * met twice in another order, evicts and reuses entries. */
+ * S4 it has seen. Every pixel matches the pixel computed on its own, with L*src passed or recomputed and from a dirty
+ * cache. One colour over many bases produces colours after S4 that differ in L* alone. A palette larger than the
+ * caches, met twice in another order, evicts and reuses entries. */
 void test_intent_row_cache(void) {
     enum { RUN = 64, PAL = 96, W = RUN + 2 * PAL };
     epi_rgb_t* src = xmalloc(W * sizeof *src);
@@ -347,7 +347,7 @@ void test_intent_row_cache(void) {
     free(src);
 }
 
-/* Same input and intent → identical context and output; prints an FNV-1a
+/* Same input and intent → identical context and output. Prints an FNV-1a
  * fingerprint of a synthetic image's targets for cross-target comparison. */
 void test_intent_deterministic(void) {
     enum { W = 64 };
@@ -406,7 +406,7 @@ void test_intent_lift(void) {
     TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&c0, tables(), &off));
     TEST_ASSERT_EQUAL(EPI_OK, epi_intent_init(&c8, tables(), &in));
 
-    /* L* 35..45 has full weight, so T(40) at lift 8 is T(48) at lift 0; 1/4-L* knots. */
+    /* L* 35..45 has full weight, so T(40) at lift 8 is T(48) at lift 0. The knots are 1/4 L* apart. */
     TEST_ASSERT_EQUAL_INT32(c0.tone_t_q8[48 * 4], c8.tone_t_q8[40 * 4]);
     /* Black and everything from L* 82 up keep their curve. */
     TEST_ASSERT_EQUAL_INT32(c0.tone_t_q8[0], c8.tone_t_q8[0]);
@@ -416,7 +416,7 @@ void test_intent_lift(void) {
     /* The curve's falling slope around L* 60 is mostly kept out of local contrast by detail 0.75. */
     TEST_ASSERT_TRUE(c8.tone_g_q16[60 * 4] > 55000);
 
-    /* A muted colour comes out lighter and more colourful; S1's L* and D don't move. */
+    /* A muted colour comes out lighter and more colourful. S1's L* and D do not change. */
     const epi_rgb_t muted = {120, 100, 90};
     pixel_t m0 = run_pixel(&off, muted);
     pixel_t m8 = run_pixel(&in, muted);
@@ -427,7 +427,7 @@ void test_intent_lift(void) {
         epi_hypot_q(m8.st.lab_tone[1], m8.st.lab_tone[2]) > epi_hypot_q(m0.st.lab_tone[1], m0.st.lab_tone[2])
     );
 
-    /* A saturated red takes none of it, so it doesn't climb above its ink in white dots. */
+    /* A saturated red receives none of the lift, so it is not made lighter than its ink with white dots. */
     pixel_t r0 = run_pixel(&off, (epi_rgb_t){170, 30, 30});
     pixel_t r8 = run_pixel(&in, (epi_rgb_t){170, 30, 30});
     TEST_ASSERT_EQUAL_INT32_ARRAY(r0.st.lab_tone, r8.st.lab_tone, 3);
@@ -474,8 +474,8 @@ static void neutral_offset(const epi_colour_tables_t* t, int32_t l, int32_t out[
     }
 }
 
-/* Neutral cast: a grey takes the panel's offset at its final L* in full; a saturated colour takes none; L* and S4's
- * own output are unchanged. */
+/* Neutral cast: a grey receives the panel's full offset at its final L*. A saturated colour receives none. L* and
+ * S4's own output are unchanged. */
 void test_intent_neutral_cast(void) {
     epi_colour_tables_t* t = cleared(1);
     TEST_ASSERT_EQUAL_UINT8(1, t->has_neutral);
@@ -631,7 +631,7 @@ void test_intent_cast_field(void) {
 }
 
 /* Vibrance at its maximum drives a* b* far out (through the linear branch
- * of f⁻¹); every result still ends inside the hull. */
+ * of f⁻¹). Every result still ends inside the hull. */
 void test_intent_extreme_vibrance(void) {
     epi_intent_t in = *preset(0);
     in.vibrance = 3.0f;

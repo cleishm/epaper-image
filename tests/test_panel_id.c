@@ -132,7 +132,7 @@ static void assert_id(bool same, const id_inputs_t* in, const char* what) {
     TEST_ASSERT_TRUE_MESSAGE((memcmp(want, got, sizeof got) == 0) == same, what);
 }
 
-/* What the ID covers, and what it leaves out. */
+/* What the ID covers, and what it excludes. */
 void test_panel_id_inputs(void) {
     /* Without a field nothing is appended after the knots: the base inputs' ID, pinned. */
     static const uint8_t base_id[EPI_PANEL_ID_LEN] = {
@@ -238,7 +238,7 @@ static const epi_panel_t* grey(size_t at, const epi_grey_panel_config_t* cfg) {
     return p;
 }
 
-/* Init's ID is the ID of the inputs it uses; the name is not part of it. */
+/* Init's ID is the ID of the inputs it uses. The name is not part of it. */
 void test_panel_id_init(void) {
     static const uint8_t zero[EPI_PANEL_ID_LEN] = {0};
     uint8_t want[EPI_PANEL_ID_LEN];
@@ -271,8 +271,8 @@ void test_panel_id_init(void) {
 }
 
 /* The ID of a field far larger than a SHA-256 block is the hash of the
- * serialisation (src/epi_panel_id.h), written out here two bytes at a time (test_sha256_pieces holds pieces to the
- * one-shot digest). */
+ * serialisation (src/epi_panel_id.h), written out here two bytes at a time (test_sha256_pieces checks pieces against
+ * the one-shot digest). */
 void test_panel_id_large_field(void) {
     const epi_colour_tables_t* t = epi_colour_tables(epi_panel_el133uf1.tables);
     TEST_ASSERT_EQUAL_UINT8(1, t->has_cast_field);

@@ -143,7 +143,7 @@ static inline void fill_hue_ramp(epi_rgb_t* img, int w, int h) {
 /* ---- converter drivers -------------------------------------------------------- */
 
 /* 1 where the heap cannot hold a colour converter's default workspace beside
- * the tests' images (the classic ESP32 test app, without PSRAM): the converter
+ * the tests' images (the classic ESP32 test app, without PSRAM). The converter
  * tests then run with low_memory, whose output is the same. */
 #ifndef EPI_TEST_LOW_MEMORY
 #define EPI_TEST_LOW_MEMORY 0
@@ -250,7 +250,7 @@ static inline int run_converter(const epi_config_t* cfg, const epi_rgb_t* img, u
     return run_rows(cfg, img, pop_codes, cfg->width, out, first_ready);
 }
 
-/* A run in a zeroed workspace is the reference; runs in workspaces
+/* A run in a zeroed workspace is the reference. Runs in workspaces
  * filled with other bytes must reproduce it. a and b are width × height. */
 static inline void
 check_dirty_workspace(const epi_config_t* cfg, const epi_rgb_t* img, void* ws, size_t size, uint8_t* a, uint8_t* b) {

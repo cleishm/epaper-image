@@ -15,7 +15,7 @@
 // into the mono_framebuffer or the gray4_framebuffer.
 //
 // The wire protocol (shared with the E1004 firmware, ../../components/
-// epi_protocol) is specified in ../../README.md; the host side is
+// epi_protocol) is specified in ../../README.md. The host side is
 // ../../send.py.
 
 #include <chrono>
@@ -98,7 +98,7 @@ idfxx::epaper::gray4_framebuffer* g_grey = nullptr;
 panel_hw* g_hw = nullptr;
 char g_init_error[96] = "";
 
-// Shows the received frame; returns the final refresh's duration in ms.
+// Shows the received frame. Returns the final refresh's duration in ms.
 long long show(bool grey) {
     auto& d = *g_hw->display;
     if (d.asleep()) {
@@ -117,9 +117,9 @@ long long show(bool grey) {
     // only the new-image plane in mono mode) drives every pixel with the
     // deep black-to-white erase waveform rather than white-to-white. The
     // grey midtones are open-loop drives, so this makes each grey frame's
-    // starting point repeatable (it does not remove polarisation from
-    // long-held content; see the idfxx_epaper_uc8179 README). The mono
-    // framebuffer is free scratch here: it holds no frame.
+    // starting point repeatable. It does not remove polarisation from content
+    // shown for a long time (see the idfxx_epaper_uc8179 README). The mono
+    // framebuffer can be used as scratch here, because no frame is in it.
     g_mono->fill(true);
     d.write(*g_mono);
     d.refresh(refresh_mode::full);
@@ -181,8 +181,8 @@ bool handle_frame(const epi::header& h) {
         const auto t0 = clk::now();
         const long long ms = show(grey);
         g_hw->display->sleep();
-        // ms: the frame's own refresh; total: everything from wake to sleep
-        // (for grey4 frames, including the two scrub refreshes).
+        // ms is the frame's own refresh. total is everything from wake to
+        // sleep (for grey4 frames, including the two scrub refreshes).
         send_line("done %lld total %lld", ms, ms_since(t0));
         return true;
     } catch (const std::exception& e) {
@@ -199,15 +199,15 @@ bool handle_frame(const epi::header& h) {
 
 extern "C" void app_main() {
     esp_log_level_set("*", ESP_LOG_WARN);
-    // USB-Serial-JTAG is the console (sdkconfig.defaults); the transport
+    // USB-Serial-JTAG is the console (sdkconfig.defaults). The transport
     // installs its driver (RX buffer epi::RX_BUFFER) and routes stdio
     // through it.
     static epi::usj_transport link;
     epi::use(link);
 
     try {
-        // Allocate the frames first (internal RAM, 144 KB): reused for every
-        // transfer.
+        // Allocate the frames first (internal RAM, 144 KB). They are reused for
+        // every transfer.
         static idfxx::epaper::mono_framebuffer mono(WIDTH, HEIGHT);
         static idfxx::epaper::gray4_framebuffer grey(WIDTH, HEIGHT);
         g_mono = &mono;

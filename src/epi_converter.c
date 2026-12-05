@@ -1,8 +1,9 @@
 /* Converter: rings and push/pop (docs/design.md, "Rendering intent", "Streaming and output").
  *
- * Everything lives in the caller's workspace, carved in this order (each
- * block rounded up to EPI_WS_ALIGN; the converter is placed at the first
- * aligned address, so the size includes EPI_WS_ALIGN − 1 bytes of slack):
+ * Everything is stored in the caller's workspace, split into the blocks below,
+ * in order. Each block is rounded up to EPI_WS_ALIGN. The converter is placed
+ * at the first aligned address, so the size includes EPI_WS_ALIGN − 1 bytes of
+ * slack.
  *
  *   struct epi_converter   state, incl. the intent and dither contexts
  *   err                    dither error row, epi_dither_err_size(tables, W)
@@ -22,8 +23,8 @@
  * i % (2r+1). Output row y needs source row y and hblur rows y−r..y+r,
  * clamped to [0, H−1] (the replicated edges are repeated row pointers), so it
  * is ready once min(y+r, H−1) has been pushed. A push is accepted only while
- * pushed − popped ≤ r: that keeps every row a pending output still needs in
- * every ring. Integer-only after init.
+ * pushed − popped ≤ r. That keeps every row that a pending output still needs
+ * in every ring. Integer-only after init.
  */
 #include "epaper_image.h"
 #include "epi_dither.h"
@@ -119,7 +120,7 @@ static bool valid_config(const epi_config_t* cfg) {
     return true;
 }
 
-/* Block sizes, in carving order. */
+/* Block sizes, in workspace order. */
 typedef struct {
     size_t conv, err, target, hblur, scratch, source, lsrc, cache;
 } ws_layout_t;
@@ -236,7 +237,7 @@ epi_err_t epi_converter_push(epi_converter_t* c, const epi_rgb_t* row) {
     return EPI_OK;
 }
 
-/* The ditherer leaves palette indices in the row; these become ink codes in place. */
+/* The ditherer writes palette indices to the row. They are replaced with ink codes in place. */
 static void indices_to_codes(const epi_converter_t* c, uint8_t* row) {
     const size_t w = c->width;
     for (size_t x = 0; x < w; x++) {
@@ -245,7 +246,8 @@ static void indices_to_codes(const epi_converter_t* c, uint8_t* row) {
 }
 
 /* S2's vertical pass, S1 again (colour) and S3–S6 for the next output
- * row, into c->target; EPI_OK, or why the row cannot be made yet. */
+ * row, into c->target. Returns EPI_OK, or the error that says why the row
+ * cannot be made yet. */
 static epi_err_t next_target(epi_converter_t* c) {
     if (c->popped >= c->height) {
         return EPI_ERR_FINISHED;

@@ -1,15 +1,15 @@
 /*
  * The output of a stage does not depend on when its rows are pushed and
- * popped: the resampler, the converter (with either pop) and the preview
- * reducer give the same bytes for every schedule they accept. The packer
+ * popped. The resampler, the converter (with either pop) and the preview
+ * reducer produce the same bytes for every schedule they accept. The packer
  * works row by row with no state, so it needs no schedule test.
  *
  * Schedules, each run on a stage with the same input:
- * - eager: pop until not OK after every push (the reference);
+ * - eager: pop until not OK after every push (the reference).
  * - lazy: pop until not OK before every push (so before the first, which
- *   releases the resampler's background rows) and after the last; every
- *   push finds the stage drained, so it is valid in every build;
- * - greedy: push until EPI_ERR_NOT_DRAINED, drain, push the refused row again;
+ *   pops the resampler's background rows) and after the last. Every
+ *   push finds the stage drained, so it is valid in every build.
+ * - greedy: push until EPI_ERR_NOT_DRAINED, drain, push the refused row again.
  * - random: seeded bursts of pushes and pops, refused pushes retried after
  *   draining.
  * A refused push changes nothing, so the last two run only where asserts are
@@ -71,7 +71,7 @@ static uint32_t pop_some(const stage_t* s, uint32_t popped, uint32_t most) {
     return n;
 }
 
-/* Runs the schedule to the end; every row must come out. The stage's state
+/* Runs the schedule to the end. Every row must come out. The stage's state
  * is already initialised. */
 static void run_schedule(const stage_t* s, schedule_t how, uint32_t* seed) {
     uint32_t pushed = 0, popped = 0;
@@ -116,7 +116,7 @@ static void run_schedule(const stage_t* s, schedule_t how, uint32_t* seed) {
 typedef void (*init_fn)(const void* ctx, stage_t* s);
 
 /* Runs every schedule of a stage (init starts it afresh) and checks each
- * output against the eager one. ref and got hold out_n rows. */
+ * output against the eager one. ref and got store out_n rows. */
 static void check_stage(init_fn init, const void* ctx, stage_t* s, uint8_t* ref, uint8_t* got) {
     uint32_t seed = 12345u;
     const size_t bytes = (size_t)s->out_n * s->out_row;

@@ -6,10 +6,9 @@
  * generated panels to compare. For each case this builds the same panel at
  * runtime with epi_grey_panel_init and requires every field of the tables,
  * the levels and the panel fields (the ID included) to be identical and the
- * presets to be the same, then runs
- * both panels through the converter and the preview reducer and requires
- * byte-identical output.
- * Prints one line per case; exit status is the number of mismatches.
+ * presets to be the same. It then runs both panels through the converter and
+ * the preview reducer and requires byte-identical output.
+ * Prints one line per case. The exit status is the number of mismatches.
  */
 #include "epaper_image.h"
 #include "epi_panel_tables.h"
@@ -75,7 +74,7 @@ static void image_row(uint16_t w, uint16_t y, epi_rgb_t* row) {
     }
 }
 
-/* Converts the test image; returns a malloc'd buffer of h rows of ink codes. */
+/* Converts the test image. Returns a malloc'd buffer of h rows of ink codes. */
 static uint8_t* convert(const epi_panel_t* p, const epi_intent_t* intent, uint16_t w, uint16_t h) {
     epi_config_t cfg = {p, intent, w, h, false, false};
     size_t ws = epi_converter_workspace_size(&cfg);
@@ -103,7 +102,7 @@ static uint8_t* convert(const epi_panel_t* p, const epi_intent_t* intent, uint16
     return got == h ? res : (free(res), NULL);
 }
 
-/* The codes' measured preview at their own size; a malloc'd buffer of h rows. */
+/* The codes' measured preview at their own size. Returns a malloc'd buffer of h rows. */
 static uint8_t* preview(const epi_panel_t* p, const uint8_t* codes, uint16_t w, uint16_t h) {
     epi_preview_config_t cfg = {.panel = p, .src_width = w, .src_height = h, .dst_width = w, .dst_height = h};
     size_t ws = epi_preview_workspace_size(&cfg);

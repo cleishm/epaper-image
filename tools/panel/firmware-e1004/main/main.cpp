@@ -2,7 +2,7 @@
 // Spectra 6 EL133UF1 panel). Receives one packed native frame (4 bpp, high
 // nibble = left pixel, 960000 bytes) over UART0 and shows it pixel-exact.
 // The wire protocol (shared with the EE05 firmware, ../../components/
-// epi_protocol) is specified in ../../README.md; the host side is
+// epi_protocol) is specified in ../../README.md. The host side is
 // ../../send.py.
 
 #include <chrono>
@@ -37,9 +37,8 @@ constexpr auto PIN_SD_CS = idfxx::gpio_14; // microSD CS shares MISO: hold high
 
 // --- Protocol constants (keep in sync with send.py and README.md) ---
 constexpr uart_port_t PORT = UART_NUM_0;
-// 2000000 was the target, but host->device bytes sent at 2 Mbaud through the
-// E1004's CH34x bridge never arrived (device->host was fine); 921600 is
-// reliable. See ../../README.md.
+// Host->device bytes sent at 2 Mbaud through the E1004's CH34x bridge do not
+// arrive (device->host works). 921600 is reliable. See ../../README.md.
 constexpr int BAUD = 921600;
 constexpr uint16_t WIDTH = 1200;
 constexpr uint16_t HEIGHT = 1600;
@@ -112,10 +111,10 @@ bool handle_frame(const epi::header& h) {
         return false;
     }
 
-    // Payload received into the framebuffer a band at a time; write_inks
-    // rejects a band holding a nibble that is not an ink code. After that
-    // the rest of the payload is still received, so a corrupted transfer
-    // reports its CRC mismatch rather than the nibbles it garbled.
+    // The payload is received into the framebuffer a band at a time.
+    // write_inks rejects a band that has a nibble that is not an ink code.
+    // After that the rest of the payload is still received, so a corrupted
+    // transfer reports its CRC mismatch rather than the nibbles it garbled.
     epi::payload_source payload(h);
     const auto written = idfxx::epaper::try_write_inks(*g_fb, payload);
     if (!payload.finish()) {
@@ -152,8 +151,8 @@ bool handle_frame(const epi::header& h) {
 
 extern "C" void app_main() {
     esp_log_level_set("*", ESP_LOG_WARN);
-    // UART0 is already the console; the transport takes it over with the
-    // driver (RX buffer epi::RX_BUFFER) and routes stdio through it.
+    // UART0 is already the console. The transport installs the UART driver on
+    // it (RX buffer epi::RX_BUFFER) and routes stdio through it.
     static epi::uart_transport link(PORT, BAUD, U0TXD_GPIO_NUM, U0RXD_GPIO_NUM);
     epi::use(link);
 

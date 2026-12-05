@@ -26,7 +26,7 @@
 /* Regression cases: a synthetic source (make_source with the case's seed), a
  * rect, an output size and a placement on a background canvas, and the
  * FNV-1a 64 hash of the whole output. For layout 1 (cover) and 2 (fit) the
- * rect and placement are what epi_layout_cover / epi_layout_fit give, and
+ * rect and placement are what epi_layout_cover / epi_layout_fit return, and
  * the test checks that they still do. */
 typedef struct {
     const char* name;
@@ -175,7 +175,7 @@ static epi_resampler_config_t case_cfg(const epi_rs_case_t* g) {
     return c;
 }
 
-/* epi_layout_cover (layout 1) or epi_layout_fit (2) must give want's rect
+/* epi_layout_cover (layout 1) or epi_layout_fit (2) must return want's rect
  * and placement. */
 static void check_layout(const char* name, uint8_t which, const epi_resampler_config_t* want) {
     epi_resampler_config_t c =
@@ -243,25 +243,25 @@ void test_resampler_goldens(void) {
  * resample in double precision, no fixed point. Per axis, with the rect
  * starting at x0 and spanning w = (x0 + extent) − x0 (in float, as the API
  * defines the rect) over n outputs: scale = w / n, s = max(1, scale),
- * support = (0.5, 1, 2 or 3)·s. Output i is centred at x0 + (i + 0.5)·scale;
- * its window is source pixels [⌊centre − support + 0.5⌋,
- * ⌊centre + support + 0.5⌋) clipped to the image, pixel j weighing
+ * support = (0.5, 1, 2 or 3)·s. Output i is centred at x0 + (i + 0.5)·scale.
+ * Its window is source pixels [⌊centre − support + 0.5⌋,
+ * ⌊centre + support + 0.5⌋) clipped to the image. Pixel j has weight
  * K((j − centre + 0.5)·(1/s)), and the weights are normalised to sum 1 (an
- * empty window, or a zero sum, gives 0). Horizontal pass, then vertical,
- * unrounded in between; the result rounds half up and clamps to 0..255.
+ * empty window, or a zero sum, produces 0). Horizontal pass, then vertical,
+ * unrounded in between. The result rounds half up and clamps to 0..255.
  * Kernels: BOX 1 on (−0.5, 0.5]; BILINEAR 1 − |x| on |x| < 1; BICUBIC
  * Keys with a = −0.5 on |x| < 2; LANCZOS3 sinc(x)·sinc(x/3) on |x| < 3
  * (libm sin).
  *
  * The window bounds and the tap distance are written as the library writes
- * them because BOX is discontinuous: where a pixel centre lies exactly on a
- * box edge, the last bit of the distance decides whether a whole tap is in,
- * and evaluating it differently (say (j + 0.5 − centre) / s) moved BOX
- * outputs by up to 128 levels on integer-ratio crops. The other kernels are
+ * them because BOX is discontinuous. Where a pixel centre lies exactly on a
+ * box edge, the last bit of the distance decides whether a whole tap is in.
+ * Evaluating it differently (say (j + 0.5 − centre) / s) moves BOX outputs by
+ * up to 128 levels on integer-ratio crops. The other kernels are
  * continuous and zero at their support's edge, so for them the form is
  * immaterial.
  *
- * staged = 1 models the library's two documented 8-bit stages instead: the
+ * staged = 1 models the library's two documented 8-bit stages instead. The
  * first pass's result is rounded and clamped to 0..255, and on the tall path
  * (src_height > 100·src_width with a shrinking height) the vertical pass
  * runs first.
@@ -506,16 +506,16 @@ static epi_resampler_config_t random_cfg(uint64_t* s) {
  * regression + EPI_RS_RANDOM_CASES random): 1, 55 and 2.
  *
  * - Against the pure reference, ±1 wherever the library's 8-bit clamp
- *   between passes leaves every first-pass value the output reads
- *   unchanged: what remains is fixed-point weights and two roundings.
+ *   between passes does not change any first-pass value that the output
+ *   reads. The remaining error is from fixed-point weights and two roundings.
  * - Where the clamp changed one (BICUBIC and LANCZOS3 only, whose negative
  *   lobes overshoot 0..255 at hard edges, e.g. the checkerboard region),
- *   the measured maximum: clipping an overshoot removes it from the second
- *   pass, which the pure reference keeps.
+ *   the measured maximum. Clipping an overshoot removes it from the second
+ *   pass, but the pure reference keeps it.
  * - Against the staged reference, which models that clamp (and the
- *   tall-path order), ±2: it rounds the first pass exactly where the
- *   library uses 22-bit weights, so a value on a rounding boundary can land
- *   one level apart before the second pass adds its own ±1.
+ *   tall-path order), ±2. The reference rounds the first pass exactly where
+ *   the library uses 22-bit weights, so a value on a rounding boundary can
+ *   end up one level apart before the second pass adds its own ±1.
  */
 #define EPI_RS_TOL_PURE 1
 #define EPI_RS_TOL_CLAMPED 55
@@ -530,7 +530,7 @@ typedef struct {
 /* Heap one ref_check needs, roughly: the four output-sized buffers and both
  * references' double first and second passes. Without PSRAM an ESP32 has
  * about 290 KB of heap in pieces of at most about 110 KB, so the emulated
- * targets check only the cases that fit; the regression hashes, which do
+ * targets check only the cases that fit. The regression hashes, which do
  * run there, already show the output is byte-identical to the host's. */
 #if !EPI_TEST_EXHAUSTIVE
 #define EPI_RS_REF_BUDGET 96000u
@@ -619,9 +619,9 @@ void test_resampler_reference(void) {
 /* ---- properties ---- */
 
 /*
- * A flat source gives exactly its colour over the placement (and the
+ * A flat source produces exactly its colour over the placement (and the
  * background around it), for every filter over random sizes, scales, rects
- * and placements: each window's fixed-point weights sum to 1 within far
+ * and placements. Each window's fixed-point weights sum to 1 within far
  * less than half a level, and a flat first pass never overshoots.
  */
 void test_resampler_flat(void) {
@@ -709,7 +709,7 @@ static unsigned mirror_dev(const epi_rgb_t* out, uint32_t w, uint32_t h) {
  * and LANCZOS3 on arbitrary centred rects (in 1/8 pixels, so x0 + x1 is
  * exactly the source width) and output sizes. BOX's kernel is half-open,
  * (−0.5, 0.5], so a pixel centre exactly on a box edge falls on one side
- * only and breaks symmetry by design: BOX runs on tie-free configs (integer
+ * only and breaks symmetry by design. BOX runs on tie-free configs (integer
  * rect offsets, integer or 1/k scale factors).
  */
 void test_resampler_mirror(void) {
@@ -1056,7 +1056,7 @@ static uint32_t pop_profile(const epi_resampler_config_t* c, uint32_t* counts) {
         /* Not ready until the next push, or finished once every row is out. */
         TEST_ASSERT_EQUAL_INT(total == c->dst_height ? EPI_ERR_FINISHED : EPI_ERR_NOT_READY, epi_resampler_pop(r, row));
     }
-    /* Further pushes are finished and release nothing. */
+    /* Further pushes are finished and make no rows ready. */
     TEST_ASSERT_EQUAL_INT(EPI_ERR_FINISHED, epi_resampler_push(r, src));
     TEST_ASSERT_EQUAL_INT(EPI_ERR_FINISHED, epi_resampler_pop(r, row));
     free(row);
@@ -1136,7 +1136,7 @@ void test_resampler_placement(void) {
 }
 
 void test_resampler_drain_contract(void) {
-    /* Pushing without popping: the ring holds one window (2 rows here). */
+    /* Pushing without popping: the ring stores one window (2 rows here). */
     epi_resampler_config_t c = base_cfg(4, 8, 4, 4, EPI_FILTER_BOX);
     ws_t w;
     epi_resampler_t* r = make(&c, &w, 0);
@@ -1284,9 +1284,9 @@ void test_resampler_layout(void) {
     TEST_ASSERT_EQUAL_INT(EPI_ERR_INVALID_ARG, epi_layout_fit(NULL, NULL));
 }
 
-/* The config builds a resampler with exactly the size it reports; a wide
- * one (megabytes, too much for some targets) is checked only to be sized and
- * refused nothing but a small workspace. */
+/* The config builds a resampler with exactly the size it reports. A wide one
+ * (megabytes, too much for some targets) is checked only for a non-zero size,
+ * and that a small workspace is refused only for being too small. */
 static void expect_accepted(const epi_resampler_config_t* c) {
     if (c->dst_width > 4096) {
         uint64_t small[2];
@@ -1399,7 +1399,7 @@ void test_resampler_layout_region(void) {
             }
         }
     }
-    /* Both scales infinite: fit fills the output; cover's crop extent
+    /* Both scales infinite: fit fills the output. Cover's crop extent
      * underflows and is kept at the smallest normal float. */
     const epi_rect_t speck = {5, 5, 1e-45f, 1e-45f};
     c = base_cfg(40, 30, 300, 200, EPI_FILTER_BOX);

@@ -1,6 +1,6 @@
 /*
  * Init-time maths in double, and the tables of the integer primitives (docs/design.md, "Fixed-point arithmetic and
- * determinism"). See epi_math.h for the contracts. This file holds the init-time methods; the integer primitives and
+ * determinism"). See epi_math.h for the contracts. This file has the init-time methods. The integer primitives and
  * their methods are inline in epi_math.h.
  */
 #include "epi_math.h"
@@ -11,10 +11,11 @@
  * cbrt in double, no libm, on the domain in epi_math.h. A non-zero input is
  * decomposed exactly through its bit pattern into m · 2^(3k), m in [1, 8)
  * (its exponent is in [−16, 0]). Six Newton steps y ← y − (y³ − m)/(3y²)
- * from the linear guess 0.8125 + 0.15625·m (≤ 11% off; the error squares
- * each step) reach ~1 ulp; one more step uses the exact residual m − y³
- * (Dekker/Veltkamp two-product, so pure + − ×), which makes the result the
- * correctly rounded cbrt(m) except in near-halfway cases. Scaling by 2^k
+ * start from the linear guess 0.8125 + 0.15625·m, which is at most 11% off.
+ * The error squares at each step, and the six steps reach ~1 ulp. One more
+ * step uses the exact residual m − y³ (Dekker/Veltkamp two-product, so pure
+ * + − ×). This makes the result the correctly rounded cbrt(m) except in
+ * near-halfway cases. Scaling by 2^k
  * (k in [−6, 0]) is an exact multiply by a normal power of two. All
  * constants are dyadic, so their literals are exact.
  */
@@ -65,10 +66,11 @@ double epi_cbrt_d(double x) {
 /*
  * sqrt in double, no libm (init-time: the colour panels' unit normals), on the
  * domain in epi_math.h. x = m·2^(2k) with m in [1, 4), so sqrt(x) = sqrt(m)·2^k.
- * The linear start is within 6% of sqrt(m) on [1, 4]; each Newton step squares
- * the relative error (about e²/2), so four reach about 2^-80. The correction
- * then uses the residual m − y² computed exactly (Dekker), as in epi_cbrt_d: the
- * result is the correctly rounded sqrt(m) except in near-halfway cases. Scaling
+ * The linear start is within 6% of sqrt(m) on [1, 4]. Each Newton step squares
+ * the relative error (about e²/2), so four steps reach about 2^-80. The
+ * correction then uses the residual m − y² computed exactly (Dekker), as in
+ * epi_cbrt_d. The result is the correctly rounded sqrt(m) except in
+ * near-halfway cases. Scaling
  * by 2^k is an exact multiply by a normal power of two, and all constants are
  * dyadic or exact in their literals.
  */
@@ -103,16 +105,16 @@ double epi_sqrt_d(double x) {
  * the domain in epi_math.h.
  * Cody–Waite reduction x = k·ln2 + r with k = nearest integer to x/ln2 and
  * ln2 split as fdlibm's LN2_HI (42 significant bits, so k·LN2_HI is exact
- * for |k| ≤ 2^11) + LN2_LO; |r| ≤ ln2/2 + tiny. exp(r) is the degree-13
+ * for |k| ≤ 2^11) + LN2_LO. |r| ≤ ln2/2 + tiny. exp(r) is the degree-13
  * Taylor polynomial (truncation ≤ r^14/14! ≈ 4e-18, far below 2^-53),
- * evaluated by Horner as 1 + (r + r²·P(r)) so the leading terms carry no
+ * evaluated by Horner as 1 + (r + r²·P(r)) so the leading terms have no
  * rounding beyond the final add. The result is scaled by 2^k with exact
- * power-of-two multiplies: one when 2^k is normal; two when k < −1022 (the
- * first exact, the second rounding once into the subnormal range). Constants
- * are hex literals, exact by construction (the 1/n! are the correctly rounded
- * doubles). The kernel's outer tap −1/(2σ²) passes −746 for σ below about
- * 0.026, down to −2^297 at the smallest float σ, so the early return also
- * keeps the conversion to int in range.
+ * power-of-two multiplies. There is one multiply when 2^k is normal, and two
+ * when k < −1022 (the first exact, the second rounding once into the subnormal
+ * range). Constants are hex literals, exact by construction (the 1/n! are the
+ * correctly rounded doubles). The kernel's outer tap −1/(2σ²) is below −746
+ * for σ below about 0.026, and reaches −2^297 at the smallest float σ. So the
+ * early return also keeps the conversion to int in range.
  */
 double epi_exp_d(double x) {
     if (x < -746.0) {
@@ -255,7 +257,7 @@ double epi_sin_d(double x) {
 }
 
 /* The sum is sequential, in the same double operations as tools/panelgen's
- * kernel_q15; for every σ = k/100 in (0, 10.5] as a float this reproduces
+ * kernel_q15. For every σ = k/100 in (0, 10.5] as a float, this reproduces
  * panelgen's taps exactly. */
 int epi_gaussian_kernel_q15(float sigma_f, uint16_t* taps) {
     const double sigma = sigma_f;
@@ -283,7 +285,7 @@ int epi_gaussian_kernel_q15(float sigma_f, uint16_t* taps) {
 }
 
 /* ---- Tables (const, so in flash on ESP32). Generated offline with exact
- * integer / 80-digit decimal arithmetic; every entry rounds to nearest (no
+ * integer / 80-digit decimal arithmetic. Every entry rounds to nearest (no
  * entry is within 1e-40 of a tie). The tests re-check each entry against
  * libm. ---- */
 
@@ -301,8 +303,8 @@ const uint32_t epi_atan_table[EPI_ATAN_TABLE_LEN] = {
     2780644, 2796564, 2812361, 2828035, 2843587, 2859019, 2874330, 2889523, 2904597, 2919554, 2934395, 2949120,
 };
 
-/* ceil(sqrt(y + 1) · 16) for y = 8..31: epi_isqrt32's seed, above sqrt(x) for every x whose top five bits (at an
- * even shift) are y. */
+/* ceil(sqrt(y + 1) · 16) for y = 8..31. This is epi_isqrt32's seed. It is above sqrt(x) for every x whose top five
+ * bits (at an even shift) are y. */
 const uint8_t epi_isqrt_seed[24] = {48, 51, 54, 56, 58, 60, 62, 64, 66, 68, 70, 72,
                                     74, 76, 77, 79, 80, 82, 84, 85, 87, 88, 90, 91};
 

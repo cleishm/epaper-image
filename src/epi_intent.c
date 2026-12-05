@@ -16,7 +16,7 @@
  *
  * Grey panels (design.md "Grey panels") share S1 (lstar_src), S2 and S3 (tone_detail, with
  * the tone table built by the same code from T0 with W_y = 1 and
- * B_y = level_y[0]), the veil, and the CIELAB f⁻¹ of S5; there is no
+ * B_y = level_y[0]), the veil, and the CIELAB f⁻¹ of S5. They have no
  * adaptation, vibrance, neutral cast or hull.
  */
 #include "epi_intent.h"
@@ -61,9 +61,9 @@ static inline void copy3(int32_t dst[3], const int32_t src[3]) {
 #define LAB_K_Q30 INT64_C(137888367)
 
 /* f(t), t in Q25 → Q19. Above (6/29)³ this is epi_cbrt_q16 directly:
- * cbrt(t·2^25 / 2^16)·2^16 = cbrt(t)·2^19. Below, f = t·841/108 + 4/29;
+ * cbrt(t·2^25 / 2^16)·2^16 = cbrt(t)·2^19. Below, f = t·841/108 + 4/29.
  * t is floored at −64 so the 32-bit product cannot overflow (only reached
- * by meaningless inputs; panel and source XYZ are ≥ 0). */
+ * by meaningless inputs, since panel and source XYZ are ≥ 0). */
 static inline int32_t lab_f_q19(int32_t t_q25) {
     if (t_q25 > LAB_EPS_Q25) {
         return epi_cbrt_q16(t_q25);
@@ -95,8 +95,8 @@ static inline int32_t lstar_from_f(int32_t fy_q19) {
 
 /* ---- S1 ----------------------------------------------------------------- */
 
-/* Linear light, Q16, as int32: the table's values are 0..65536, so this is
- * exact, and products with the int32 matrices are signed 32 × 32 (on
+/* Linear light, Q16, as int32. The table's values are 0..65536, so this is
+ * exact. Products with the int32 matrices are then signed 32 × 32 (on
  * 32-bit targets, an unsigned operand costs an extra multiply). */
 static inline void srgb_lin(const epi_rgb_t* p, int32_t lin[3]) {
     lin[0] = (int32_t)epi_srgb_to_lin_q16[p->r];
@@ -117,9 +117,9 @@ static inline int32_t adapt_degree(const epi_intent_ctx_t* ctx, int32_t lsrc_q8)
     return ctx->adapt_q16 + epi_mul_q16(EPI_Q16_ONE - ctx->adapt_q16, ss);
 }
 
-/* Panel CIELAB Q8: panel = M_bpc·lin + D·(M_adapt·lin − M_bpc·lin) + B,
- * in Q32 (M_adapt's rows are made to sum to W − B, so source white lands
- * exactly on the white ink); ratio to the white ink by the init-time
+/* Panel CIELAB Q8. panel = M_bpc·lin + D·(M_adapt·lin − M_bpc·lin) + B,
+ * in Q32. M_adapt's rows are made to sum to W − B, so source white maps
+ * exactly to the white ink. The ratio to the white ink uses the init-time
  * reciprocal (no division). */
 static inline void panel_lab(const epi_intent_ctx_t* ctx, const int32_t lin[3], int32_t d_q16, int32_t lab[3]) {
     const epi_colour_tables_t* t = epi_colour_tables(ctx->tables);
@@ -158,7 +158,7 @@ static inline int32_t tone_detail(const int32_t* tone_t, const int32_t* tone_g, 
 /* ---- S4 ----------------------------------------------------------------- */
 
 /* Vibrance: (a, b) ·= 1 + (v − 1)·ss(C, 4, 14)·(1 − skin). Hue is in
- * [0, 360); a hue in (−180, 180] would give the same skin weight, since
+ * [0, 360). A hue in (−180, 180] would give the same skin weight, since
  * 1 − ss(h, 60, 75) is 0 for every h ≥ 75. */
 static inline void vibrance(const epi_intent_ctx_t* ctx, int32_t lab[3]) {
     int32_t c = epi_hypot_q(lab[1], lab[2]);
@@ -172,7 +172,7 @@ static inline void vibrance(const epi_intent_ctx_t* ctx, int32_t lab[3]) {
     lab[2] = epi_mul_q16(lab[2], gain);
 }
 
-/* Veil: L* −= veil·ss(L*, 90, 100), Q8; both pipelines. */
+/* Veil: L* −= veil·ss(L*, 90, 100), Q8. Used by both pipelines. */
 static inline int32_t veil_lstar(const epi_intent_ctx_t* ctx, int32_t l_q8) {
     if (ctx->veil_q8 > 0) {
         l_q8 -= epi_mul_q16(ctx->veil_q8, epi_smoothstep_q16(l_q8, 90 * 256, 100 * 256));
@@ -180,9 +180,9 @@ static inline int32_t veil_lstar(const epi_intent_ctx_t* ctx, int32_t l_q8) {
     return l_q8;
 }
 
-/* 1 − ss(C*, 12, 32), Q16: the share a colour takes of the lift (S1) and of the neutral-cast correction, 1 for low
- * chroma down to 0 for saturated. The rounded hypot is at most k exactly when a² + b² ≤ k·(k + 1)
- * (epi_isqrt64_round), so most colours skip the root. */
+/* 1 − ss(C*, 12, 32), Q16. This is the share of the lift (S1) and of the neutral-cast correction that a colour
+ * receives: 1 for low chroma, down to 0 for saturated colours. The rounded hypot is at most k exactly when
+ * a² + b² ≤ k·(k + 1) (epi_isqrt64_round), so most colours skip the root. */
 static inline int32_t low_chroma_share(const int32_t lab[3]) {
     const uint64_t lo = 12 * 256, hi = 32 * 256;
     uint64_t ua = epi_abs32(lab[1]);
@@ -236,7 +236,7 @@ static inline void neutral_offset(const epi_colour_tables_t* t, int32_t l_q8, in
     n[1] = n0[1] + (int32_t)epi_round_shift((int64_t)(n1[1] - n0[1]) * fr, 8);
 }
 
-/* (a, b) += w·n(L*), w the colour's low-chroma share; L* is unchanged. */
+/* (a, b) += w·n(L*), where w is the colour's low-chroma share. L* is unchanged. */
 static EPI_ALWAYS_INLINE void neutral_cast(const epi_colour_tables_t* t, int32_t lab[3]) {
     if (!t->has_neutral) {
         return;
@@ -280,9 +280,9 @@ static inline int64_t hull_face(const epi_colour_tables_t* t, unsigned f, const 
 }
 
 /* Tests the faces from *hint (0 for a new row) to the last, then from the
- * first up to *hint, and leaves in *hint the face that rejected xyz (unchanged
- * when inside). The result is the AND of every face test, whatever the order;
- * a hull without faces contains xyz. */
+ * first up to *hint, and stores in *hint the face that rejected xyz (unchanged
+ * when inside). The result is the AND of every face test, whatever the order.
+ * A hull without faces contains xyz. */
 static EPI_ALWAYS_INLINE int hull_inside(const epi_colour_tables_t* t, const int32_t xyz[3], unsigned* hint) {
     const unsigned n = t->hull_face_count, h = *hint;
     for (unsigned f = h; f < n; f++) {
@@ -315,9 +315,9 @@ static inline int lab_eq(const int32_t p[3], const int32_t q[3]) {
 }
 
 /*
- * Cusp move of an out-of-hull CIELAB (Q8): moved, the in-hull CIELAB it lands on (Q8), and xyz, its XYZ (Q16).
- * With far > 0 (Q8), it may instead return 1 early, leaving moved and xyz unset, once the move is sure to land at
- * least far from lab, rounded as epi_isqrt64_round rounds |moved − lab|; otherwise it returns 0.
+ * Cusp move of an out-of-hull CIELAB (Q8). It writes moved, the in-hull CIELAB it moves to (Q8), and xyz, its XYZ
+ * (Q16). With far > 0 (Q8), it may instead return 1 early, without setting moved and xyz. It does so once the move is
+ * sure to end at least far from lab, with |moved − lab| rounded as epi_isqrt64_round rounds it. Otherwise it returns 0.
  */
 static int cusp_move(
     const epi_colour_tables_t* t,
@@ -370,11 +370,11 @@ static int cusp_move(
 
     /* Bisect s on [0, 1] in Q16, keeping the inside end. P(mid) is
      * evaluated (lab_to_xyz + in-gamut test) only when it differs from the
-     * CIELAB point of both ends: an end with the same P has the same xyz and
+     * CIELAB point of both ends. An end with the same P has the same xyz and
      * so the same inside result. hi starts at s = 1, P(1) = (lq, a, b),
-     * outside (above); lo's P is known once an inside point was found.
+     * outside (above). lo's P is known once an inside point has been found.
      *
-     * The move lands at some s < hi_s, where P(s)'s a*, b* are (s·a, s·b)
+     * The move ends at some s < hi_s, where P(s)'s a*, b* are (s·a, s·b)
      * each rounded once, so |moved − lab| > (1 − hi_s)·C − 1/√2 in Q8 units,
      * C the exact chroma. Once (1 − hi_s)·cq ≥ far + 2, with cq C rounded,
      * that is above far + 1/2, so the rounded distance is at least far. */
@@ -434,7 +434,7 @@ gamut_map(const epi_colour_tables_t* t, const int32_t lab[3], int32_t xyz[3], in
 
 /* ---- cast field --------------------------------------------------------- */
 
-/* C* (Q8) up to which the intended colour is on the grey axis, and the chroma the field's lookup takes off. */
+/* C* (Q8) up to which the intended colour is on the grey axis, and the chroma the field's lookup subtracts. */
 #define CAST_DEAD_Q8 (2 * 256)
 /* |M − P| (Q8) at which the field has faded out for a P outside the hull. */
 #define CAST_SOFT_Q8 (4 * 256)
@@ -450,8 +450,8 @@ static inline int32_t reduce_chroma(int32_t v, int32_t c) {
     return v < 0 ? v + (int32_t)t : v - (int32_t)t;
 }
 
-/* The cell of v (Q8) on an axis whose count nodes start at o (whole units), and in *fr its Q16 fraction; beyond the
- * grid, the edge node. */
+/* The cell of v (Q8) on an axis whose count nodes start at o (whole units), and in *fr its Q16 fraction. Beyond the
+ * grid, it uses the edge node. */
 static inline int32_t cast_cell(int32_t v_q8, int32_t o, int32_t count, int32_t* fr) {
     const int32_t pos = v_q8 - o * 256;
     const int32_t cell = clamp_i32(pos / CAST_STEP_Q8, 0, count - 2);
@@ -487,10 +487,10 @@ static void cast_offset(const epi_cast_field_t* f, const int32_t q[3], int32_t g
 
 /*
  * The neutral cast and S5 of a panel with a cast field, from S4's colour c0. q is c0 in the hull (cusp-moved if
- * outside). Near the grey axis the result is the panel's without the field. Elsewhere it is P = q + n(L*q) + g(q), the
- * neutral offset taken in full; a P outside the hull, whose cusp move M lands |M − P| away, blends from P back to the
- * target without the field, p, by 1 − ss(|M − P|, 0, CAST_SOFT_Q8). Writes xyz and, in lab, the CIELAB of the final
- * gamut map; returns whether that was outside the hull.
+ * outside). Near the grey axis the result is the panel's without the field. Elsewhere it is P = q + n(L*q) + g(q), with
+ * the neutral offset applied in full. For a P outside the hull, whose cusp move M ends |M − P| away, the result blends
+ * from P back to p, the target without the field, by 1 − ss(|M − P|, 0, CAST_SOFT_Q8). Writes xyz and, in lab, the
+ * CIELAB of the final gamut map. Returns whether that was outside the hull.
  */
 static int
 cast_field(const epi_colour_tables_t* t, const int32_t c0[3], int32_t lab[3], int32_t xyz[3], unsigned* hint) {
@@ -514,7 +514,7 @@ cast_field(const epi_colour_tables_t* t, const int32_t c0[3], int32_t lab[3], in
         }
     }
 
-    /* p, the target without the field: q's when the neutral cast leaves c0. */
+    /* p, the target without the field. It is q's when the neutral cast does not change c0. */
     int32_t p_lab[3], p_xyz[3];
     int p_moved = q_moved;
     copy3(lab, c0);
@@ -529,7 +529,7 @@ cast_field(const epi_colour_tables_t* t, const int32_t c0[3], int32_t lab[3], in
         copy3(xyz, p_xyz);
         return p_moved;
     }
-    /* A move at least CAST_SOFT_Q8 away gives v = 0, so tl = p: the search can stop as soon as that is sure. */
+    /* A move at least CAST_SOFT_Q8 away gives v = 0, so tl = p. The search can stop as soon as that is certain. */
     int32_t xm[3];
     if (cusp_move(t, pl, xm, m, hint, CAST_SOFT_Q8)) {
         copy3(xyz, p_xyz);
@@ -573,10 +573,10 @@ typedef struct {
 
 /* The midtone curve's Hermite stays monotone (Fritsch–Carlson,
  * (.15/δ)² + (1/δ)² ≤ 9 with δ = (K − L*min)/K) iff δ ≥ sqrt(1.0225/9) =
- * 0.33706...; 0.3371 keeps a margin. The base knee is K = 60, which
- * holds for L*min ≤ 39.77 (every colour panel so far: EL133UF1 is 35.14).
+ * 0.33706..., and 0.3371 keeps a margin. The base knee is K = 60, which
+ * is valid for L*min ≤ 39.77 (every colour panel so far: EL133UF1 is 35.14).
  * For lighter blacks (low-contrast grey glass) the knee moves up just
- * enough, K = L*min / (1 − 0.3371); the curve is unchanged where K = 60.
+ * enough: K = L*min / (1 − 0.3371). The curve is unchanged where K = 60.
  * There is no valid knee once K reaches 100 (L*min ≥ 66.29, contrast below
  * about 2.8:1). */
 #define MID_DELTA_MIN 0.3371
@@ -791,8 +791,9 @@ void epi_blur_v(const epi_panel_tables_t* tables, const int16_t* const* rows, in
 }
 
 /* One pixel. lsrc_q8 points to its L*src, or is NULL to compute it. With a
- * cache, S1 is skipped for a source colour it holds, and everything after S4
- * for a colour after S4 it holds: each stage depends only on its inputs. */
+ * cache, S1 is skipped for a source colour that the cache stores, and
+ * everything after S4 is skipped for a colour after S4 that it stores. Each
+ * stage depends only on its inputs. */
 static EPI_ALWAYS_INLINE void intent_pixel(
     const epi_intent_ctx_t* ctx,
     const epi_rgb_t* src,
@@ -926,7 +927,7 @@ void epi_intent_row(
     for (uint16_t x = 0; x < width; x++) {
         /* The target depends only on the source colour and base (hint only
          * orders the face tests), so a pixel repeating its left neighbour
-         * repeats its target: flat areas skip the whole pipeline. */
+         * repeats its target. Flat areas skip the whole pipeline. */
         if (x > 0 && base_q8[x] == base_q8[x - 1] && src[x].r == src[x - 1].r && src[x].g == src[x - 1].g &&
             src[x].b == src[x - 1].b) {
             copy3(target_lin_q16[x], target_lin_q16[x - 1]);
@@ -938,9 +939,9 @@ void epi_intent_row(
     }
 }
 
-/* Grey S3–S6 (design.md "Grey panels"). Y relative to the lightest level from L* (Q8,
- * clamped to [L*min, 100]): fy = (L + 16)/116 exactly in Q24, f⁻¹ in Q24,
- * rounded once to Q16. L* = 100 gives exactly 65536. */
+/* Grey S3–S6 (design.md "Grey panels"). Computes Y relative to the lightest level from L* (Q8,
+ * clamped to [L*min, 100]). fy = (L + 16)/116 is exact in Q24, f⁻¹ is in Q24, and
+ * the result is rounded once to Q16. L* = 100 gives exactly 65536. */
 void epi_intent_grey_row(
     const epi_intent_ctx_t* ctx,
     const int16_t* lsrc_q8,

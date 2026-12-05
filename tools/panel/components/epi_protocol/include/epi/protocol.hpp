@@ -1,16 +1,16 @@
 // Panel viewer wire protocol, shared by the E1004 and EE05 firmwares
 // (../../../../firmware-e1004, ../../../../firmware-ee05). Specified in
-// ../../../../README.md; the host side is ../../../../send.py.
+// ../../../../README.md. The host side is ../../../../send.py.
 //
 // Every device->host protocol message is a single line starting "@epi ".
 // Anything else on the line (ROM boot output, panics, stray logs) is noise
 // the host ignores.
 //
 // The firmware picks a transport (UART through a USB bridge, or the
-// ESP32-S3's native USB-Serial-JTAG), installs it with epi::use(), and hands
-// epi::serve() a per-panel frame handler. serve() scans the input for a
+// ESP32-S3's native USB-Serial-JTAG), installs it with epi::use(), and passes
+// a per-panel frame handler to epi::serve(). serve() scans the input for a
 // 4-byte magic, answers pings, reads the 12 header bytes that follow a
-// frame magic "EPI<digit>" and calls the handler; the handler validates the
+// frame magic "EPI<digit>" and calls the handler. The handler validates the
 // header, reads the payload from an epi::payload_source (with idfxx's
 // write_inks), finishes it and shows the frame.
 
@@ -52,14 +52,14 @@ public:
     virtual ~transport() = default;
     virtual int read(uint8_t* dst, size_t n, TickType_t timeout) = 0;
     // Writes one complete line in a single driver call, so it is never split
-    // by other output; waits (bounded) for it to leave.
+    // by other output. Waits, for a bounded time, until it is sent.
     virtual void write_line(const char* data, size_t n) = 0;
     virtual void flush_input() = 0;
 };
 
-// UART (the console UART, through a USB-UART bridge). Takes the UART over
-// with the driver and routes stdio through it, so stray log lines are queued
-// rather than interleaved mid-line.
+// UART (the console UART, through a USB-UART bridge). Installs the UART
+// driver and routes stdio through it, so stray log lines are queued rather
+// than interleaved mid-line.
 class uart_transport final : public transport {
 public:
     uart_transport(uart_port_t port, int baud, int tx_gpio, int rx_gpio);
@@ -73,9 +73,9 @@ private:
 
 // The ESP32-S3's native USB-Serial-JTAG CDC port. Requires
 // CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG (the console on this port, no
-// secondary console): installs the driver and routes stdio through it, so
+// secondary console). Installs the driver and routes stdio through it, so
 // stray log lines go through the same TX ring buffer as protocol lines.
-// The driver's RX ISR drops bytes when its ring buffer is full; the
+// The driver's RX ISR drops bytes when its ring buffer is full. The
 // protocol's per-chunk acks keep at most one CHUNK in flight, well under
 // RX_BUFFER. Writes time out (rather than block) when no host is reading.
 class usj_transport final : public transport {
@@ -100,7 +100,7 @@ void drain_input();
 
 // A frame's payload of h.length bytes, received as an idfxx::byte_source in
 // CHUNK-byte chunks (the last one is the remainder). Construction replies
-// "@epi ok 0"; each chunk completed replies "@epi ok <offset of next byte>",
+// "@epi ok 0". Each completed chunk replies "@epi ok <offset of next byte>",
 // and nothing else is sent meanwhile. Reads go straight into the caller's
 // buffer, never past the end of a chunk, and keep a running CRC32. A chunk
 // that does not complete within CHUNK_TIMEOUT replies "@epi err timeout at
@@ -130,12 +130,12 @@ static_assert(idfxx::byte_source<payload_source>);
 
 // The per-panel frame handler: validate the header, receive the payload,
 // show the frame. Returns after replying "@epi done ..." (true) or
-// "@epi err ..." (false); serve() then drains input on false.
+// "@epi err ..." (false). On false, serve() then drains input.
 using frame_handler = bool (*)(const header& h);
 
 // Idle loop, never returns: sends "@epi ready", then scans the byte stream
 // for a 4-byte magic, never assuming alignment. "EPI?" is a ping answered
-// with "@epi ready"; "EPI<digit>" starts a frame header, handed to
+// with "@epi ready". "EPI<digit>" starts a frame header, which is passed to
 // on_frame. "@epi ready" is also sent on every return to idle.
 [[noreturn]] void serve(frame_handler on_frame);
 

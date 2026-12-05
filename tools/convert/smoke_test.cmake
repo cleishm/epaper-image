@@ -4,7 +4,7 @@
 
 file(MAKE_DIRECTORY ${WORK})
 # A 6x4 binary PPM (stb_image reads PNM). Sample values stay in 1..127 so
-# string(ASCII) gives one byte each.
+# string(ASCII) produces one byte each.
 string(ASCII 80 54 10 54 32 52 10 50 53 53 10 ppm) # "P6\n6 4\n255\n"
 foreach(i RANGE 23)
     math(EXPR r "1 + (${i} * 11) % 127")
