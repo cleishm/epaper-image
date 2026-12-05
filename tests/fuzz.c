@@ -656,14 +656,12 @@ static void fuzz_converter(int iters) {
         const epi_intent_t* intent = ru(4) ? &in : NULL;
         const uint16_t width = (uint16_t)(1 + ru(ru(8) ? 120 : 1500));
         const uint16_t height = (uint16_t)(1 + ru(ru(8) ? 80 : 300));
-        const bool skip_colour_correction = ru(2) != 0;
         const bool low_memory = ru(2) != 0;
         epi_config_t c = {
             .panel = p,
             .intent = intent,
             .width = width,
             .height = height,
-            .skip_colour_correction = skip_colour_correction,
             .low_memory = low_memory,
         };
         size_t need = epi_converter_workspace_size(&c);
@@ -1026,14 +1024,12 @@ static long convert_small(const epi_panel_t* p, bool undithered, bool neutral, i
     const epi_intent_t* intent = ru(4) ? &in : NULL;
     const uint16_t width = (uint16_t)(1 + ru(64));
     const uint16_t height = (uint16_t)(1 + ru(40));
-    const bool skip_colour_correction = ru(2) != 0;
     const bool low_memory = ru(2) != 0;
     epi_config_t c = {
         .panel = p,
         .intent = intent,
         .width = width,
         .height = height,
-        .skip_colour_correction = skip_colour_correction,
         .low_memory = low_memory,
     };
     size_t cneed = epi_converter_workspace_size(&c);

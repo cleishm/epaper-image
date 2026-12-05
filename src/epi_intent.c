@@ -556,21 +556,15 @@ cast_field(const epi_colour_tables_t* t, const int32_t c0[3], int32_t lab[3], in
 }
 
 /*
- * The neutral cast, cast field (if the panel has one and field is set) and S5 of S4's colour lab, then S6: the target
- * in linear sRGB, unclamped. A function of lab and the panel alone (hint only orders the face tests). On return lab
- * holds the CIELAB of the final gamut map's input and xyz its in-hull result; returns whether that was outside the
- * hull.
+ * Applies the neutral cast, the cast field (if the panel has one), S5 and S6 to S4's colour lab, and writes the target
+ * in linear sRGB, unclamped. The result depends only on lab and the panel; hint only orders the face tests. On return
+ * lab is the CIELAB of the final gamut map's input, and xyz is its in-hull result. Returns whether that input was
+ * outside the hull.
  */
-static EPI_ALWAYS_INLINE int colour_target(
-    const epi_colour_tables_t* t,
-    int field,
-    int32_t lab[3],
-    int32_t xyz[3],
-    int32_t target[3],
-    unsigned* hint
-) {
+static EPI_ALWAYS_INLINE int
+colour_target(const epi_colour_tables_t* t, int32_t lab[3], int32_t xyz[3], int32_t target[3], unsigned* hint) {
     int moved;
-    if (t->has_cast_field && field) {
+    if (t->has_cast_field) {
         int32_t c0[3];
         copy3(c0, lab);
         moved = cast_field(t, c0, lab, xyz, hint);
@@ -587,7 +581,7 @@ void epi_colour_target(const epi_colour_tables_t* t, const int32_t lab[3], int32
     int32_t l[3], xyz[3];
     unsigned hint = 0;
     copy3(l, lab);
-    colour_target(t, 1, l, xyz, target, &hint);
+    colour_target(t, l, xyz, target, &hint);
 }
 
 /* ---- init (double; + − × ÷ and epi_cbrt_d only) ------------------------- */
@@ -909,7 +903,7 @@ static EPI_ALWAYS_INLINE void intent_pixel(
         copy3(e4->lab, lab);
     }
 
-    const int moved = colour_target(t, !ctx->skip_cast_field, lab, xyz, target, hint);
+    const int moved = colour_target(t, lab, xyz, target, hint);
     if (st != NULL) {
         copy3(st->lab_neutral, lab);
         st->moved = (uint8_t)moved;

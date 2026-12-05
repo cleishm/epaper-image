@@ -545,9 +545,6 @@ relative to the grey of the same L\*.
   The cusp move of P only measures |M − P|, so it stops as soon as its
   bisection is sure to land 4 or more away.
 - Like the neutral cast it is a property of the panel, not a knob of the intent.
-  Because of its cost a conversion can leave it out
-  (`epi_config_t.skip_colour_correction`): the pixel then takes the path of a
-  panel without a field, so the output and the time are those of that panel.
 
 The EL133UF1's field comes from photos of charts of the library's own dithers,
 each colour's shift taken as its measured colour less the area mix of the solid

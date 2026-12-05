@@ -34,7 +34,6 @@ typedef struct {
     int32_t lift_q8;           /* L* Q8, 0 = off */
     int32_t white_recip[3];    /* colour: round(2^40 / white_xyz[c]): X/Xw Q25 = (X Q32 · r) >> 31 */
     int32_t grey_lstar_min_q8; /* grey: L*min = L*(level_y[0]), Q8 (0 for colour) */
-    uint8_t skip_cast_field;   /* colour: leave the panel's cast field out; set by the caller after init */
 } epi_intent_ctx_t;
 
 /* Validates the intent (ranges per include/epaper_image.h) and builds the

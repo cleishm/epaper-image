@@ -173,7 +173,6 @@ epi_err_t epi_converter_init(const epi_config_t* cfg, void* workspace, size_t si
     if (e != EPI_OK) {
         return e;
     }
-    c->intent.skip_cast_field = cfg->skip_colour_correction;
 
     mem += l.conv;
     void* err_mem = mem;

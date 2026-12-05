@@ -709,37 +709,6 @@ void test_converter_goldens_without_calibration(void) {
     check_goldens(&p, goldens_without_calibration);
 }
 
-/* skip_colour_correction gives the output of the same panel without its cast
- * field, and that is not the output with it. */
-void test_converter_skip_colour_correction(void) {
-    epi_colour_tables_t off = *epi_colour_tables(panel()->tables);
-    TEST_ASSERT_EQUAL_UINT8(1, off.has_cast_field);
-    off.has_cast_field = 0;
-    epi_panel_t p = *panel();
-    p.tables = &off.base;
-
-    const size_t n = (size_t)GOLDEN_W * GOLDEN_H;
-    epi_rgb_t* img = xmalloc(n * sizeof *img);
-    uint8_t* out = xmalloc(n);
-    int differs = 0;
-    for (int i = 0; i < 4; i++) {
-        fill_golden(img, i);
-        epi_config_t cfg = config(panel(), GOLDEN_W, GOLDEN_H);
-        TEST_ASSERT_EQUAL_INT(GOLDEN_H, run_converter(&cfg, img, out, NULL));
-        const uint64_t with = fnv1a64(out, n);
-        cfg.skip_colour_correction = true;
-        TEST_ASSERT_EQUAL_INT(GOLDEN_H, run_converter(&cfg, img, out, NULL));
-        const uint64_t skipped = fnv1a64(out, n);
-        epi_config_t plain = config(&p, GOLDEN_W, GOLDEN_H);
-        TEST_ASSERT_EQUAL_INT(GOLDEN_H, run_converter(&plain, img, out, NULL));
-        TEST_ASSERT_TRUE(fnv1a64(out, n) == skipped);
-        differs |= with != skipped;
-    }
-    TEST_ASSERT_TRUE(differs);
-    free(out);
-    free(img);
-}
-
 static const epi_panel_t* const builtin_panels[] =
     {&epi_panel_el133uf1, &epi_panel_gdey075t7_mono, &epi_panel_gdey075t7_grey4};
 #define BUILTIN_COUNT (sizeof builtin_panels / sizeof builtin_panels[0])

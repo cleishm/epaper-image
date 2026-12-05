@@ -446,11 +446,6 @@ typedef struct {
     const epi_intent_t* intent;
     /** Image size in pixels (rows are pushed top to bottom). */
     uint16_t width, height;
-    /** Skip the correction for how the panel tints mixed colours (greys are
-     *  always corrected). Conversion is faster; colours keep the panel's tint,
-     *  which on the EL133UF1 is a slight yellowing. No effect on a panel
-     *  without such a correction. */
-    bool skip_colour_correction;
     /** Use less memory, and convert slightly more slowly for a colour
      *  panel; the output is the same either way. Saves (r + 1)·width·2 bytes, where r is
      *  the panel's detail blur radius (18 on the EL133UF1): 45,600 bytes at
