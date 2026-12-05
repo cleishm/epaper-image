@@ -1,4 +1,4 @@
-"""The sRGB constants behind src/epi_srgb.c (IEC 61966-2-1:1999): the transfer
+"""The sRGB constants that src/epi_srgb.c is generated from (IEC 61966-2-1:1999): the transfer
 function, and the 4-decimal primary matrix from the standard."""
 
 from __future__ import annotations

@@ -6,26 +6,26 @@
  * Separable convolution of 8-bit RGB, one axis at a time:
  *
  *   Coefficients     epi_axis_bounds / epi_axis_coeffs: scale =
- *                    (double)(float)(x1 − x0) / out; the filter's support
- *                    is scaled by max(1, scale); output i is centred at
- *                    x0 + (i + 0.5)·scale and its window is
+ *                    (double)(float)(x1 − x0) / out. The filter's support
+ *                    is scaled by max(1, scale). Output i is centred at
+ *                    x0 + (i + 0.5)·scale. Its window is
  *                    [trunc(centre − support + 0.5), trunc(centre + support
  *                    + 0.5)) clamped to the image. Weights are normalised by
  *                    their sum in double, then rounded to 22-bit fixed point.
  *   Passes           epi_h_pass / epi_v_pass: int32 accumulation from 2^21
  *                    (round half up), then (sum >> 22) clamped to 0..255.
  *                    The horizontal pass runs first and is clamped to 8 bits
- *                    before the vertical pass reads it; it runs only on the
+ *                    before the vertical pass reads it. It runs only on the
  *                    rows the vertical pass reads.
  *   Copies           epi_plan: an axis at scale 1 from offset 0 is copied,
- *                    not convolved; so are both axes of a crop at integer
- *                    offsets whose size is the output's.
+ *                    not convolved. Both axes of a crop at integer offsets
+ *                    whose size is the output's are copied too.
  *   Tall sources     when src_height > 100·src_width and the height shrinks,
  *                    the vertical pass runs first and the horizontal pass
  *                    second (each with its own copy rule, and the 8-bit
- *                    clamp between them); the ring then holds source rows.
+ *                    clamp between them). The ring then stores source rows.
  *
- * Streaming: the ring holds the horizontally resampled rows (or, on the
+ * Streaming: the ring stores the horizontally resampled rows (or, on the
  * tall path, the source columns the horizontal pass needs) of the largest
  * vertical window. Output row y of the placement is computed at pop once the
  * last source row of its window has been pushed. Only the part of the
@@ -33,14 +33,15 @@
  * its own coefficients, so clipping changes nothing else).
  *
  * Determinism: the per-pixel loops are integer-only. Coefficients are
- * computed in double with + − × ÷ and the library's own sin; never libm.
+ * computed in double with + − × ÷ and the library's own sin. They never use
+ * libm.
  *
  * No fused multiply-add: every expression rounds after each operation as
- * written (centre = x0 + (i + 0.5)·scale and the bicubic polynomial
- * included); epi_fp.h rejects at compile time a build that would fuse them
- * (docs/design.md, "Fixed-point arithmetic and determinism"). A fused centre can move its last
- * bit, and on BOX with an integer rect that bit decides whether an edge
- * source pixel is in the window.
+ * written, including centre = x0 + (i + 0.5)·scale and the bicubic
+ * polynomial. epi_fp.h rejects at compile time a build that would fuse them
+ * (docs/design.md, "Fixed-point arithmetic and determinism"). A fused centre
+ * can change its last bit. On BOX with an integer rect, that bit decides
+ * whether an edge source pixel is in the window.
  */
 #include "epaper_image.h"
 #include "epi_fp.h"
@@ -150,9 +151,9 @@ static double epi_axis_bounds(const epi_axis_t* a, uint32_t i, uint32_t* lo, uin
     }
     *lo = (uint32_t)xmin;
     *n = (uint32_t)(xmax - xmin);
-    /* Planning and later windows agree on conforming targets (a no-op); under
-     * excess precision this keeps the window arrays in bounds, it does not
-     * make the output correct. */
+    /* On conforming targets, planning and later windows agree, so this clamp
+     * does nothing. Under excess precision it keeps the window arrays in
+     * bounds. It does not make the output correct. */
     if (*n > a->max_n) {
         *n = a->max_n;
     }
@@ -168,8 +169,8 @@ static int32_t epi_to_fixed(double p) {
 }
 
 /* Fixed-point weights k[0..n) of output index i (conv axes only). Each tap
- * is evaluated once, into the scratch w[0..n), summing in tap order; the
- * normalisation then reads w, so it is the same value the sum saw. */
+ * is evaluated once into the scratch w[0..n) and summed in tap order. The
+ * normalisation then reads w, so it uses the same values as the sum. */
 static void epi_axis_coeffs(
     const epi_axis_t* a,
     epi_filter_fn f,
@@ -208,7 +209,7 @@ typedef struct {
     uint64_t hk_len;        /* horizontal weights: the visible columns' windows, summed */
     uint32_t v_taps;        /* max vertical window = ring rows (0: no row is ever stored) */
     uint32_t ring_w;        /* pixels per ring row */
-    uint32_t cbase;         /* tall path: first source column held */
+    uint32_t cbase;         /* tall path: first source column stored */
     uint32_t ybox_last;     /* source rows the output reads */
 } epi_rs_plan_t;
 
@@ -439,8 +440,8 @@ epi_err_t epi_resampler_init(const epi_resampler_config_t* cfg, void* workspace,
     r->wk = (double*)(void*)(base + l.o_wk);
 
     /* Every visible column gets bounds, even when all windows are empty
-     * (h_taps = 0: a box collapsed to x0 = x1 under BOX gives
-     * black, the rounding offset alone). */
+     * (h_taps = 0). That happens when a box collapses to x0 = x1 under BOX.
+     * The result is black: the sum is only the rounding offset. */
     if (p.h.conv) {
         const epi_filter_fn f = epi_filters[p.filter].fn;
         int32_t* k = r->hk;
@@ -449,7 +450,7 @@ epi_err_t epi_resampler_init(const epi_resampler_config_t* cfg, void* workspace,
             uint32_t lo, n;
             epi_axis_bounds(&p.h, p.col0 + j, &lo, &n);
             used += n;
-            if (used > p.hk_len) { /* the same belt as max_n, for the packed table */
+            if (used > p.hk_len) { /* the same guard as max_n, for the packed table */
                 return EPI_ERR_INVALID_ARG;
             }
             epi_axis_coeffs(&p.h, f, p.col0 + j, r->wk, k, &lo, &n);
@@ -599,9 +600,10 @@ epi_err_t epi_resampler_pop(epi_resampler_t* r, epi_rgb_t* dst_row) {
 
 /* ---- Layout helpers ------------------------------------------------------- */
 
-/* Round half away from zero for v ≥ 0 (exact: v − trunc(v) is exact), kept in
- * [1, max]. A value at or over max, +inf included, is max without being
- * converted, so a huge scale is not an out-of-range conversion. */
+/* Rounds v ≥ 0 half away from zero and clamps it to [1, max]. The rounding is
+ * exact, because v − trunc(v) is exact. A value at or over max, including +inf,
+ * returns max without a conversion, so a huge scale does not cause an
+ * out-of-range conversion. */
 static uint32_t epi_round_extent(float v, uint16_t max) {
     if (!(v < (float)max)) {
         return max;
@@ -621,8 +623,9 @@ static void epi_crop_axis(float start, float side, float len, float* pos, float*
     *pos = start + (side - *size) * 0.5f;
 }
 
-/* Cover (cover != 0) or fit of the region, NULL for the whole source. Works in
- * locals and writes cfg only once the result passes the rectangle rule. */
+/* Computes the cover (cover != 0) or fit of the region. region is NULL for the
+ * whole source. It works in locals and writes cfg only after the result passes
+ * the rectangle rule. */
 static epi_err_t epi_layout(epi_resampler_config_t* cfg, const epi_rect_t* region, int cover) {
     if (cfg == NULL || cfg->src_width == 0 || cfg->src_height == 0 || cfg->dst_width == 0 || cfg->dst_height == 0) {
         return EPI_ERR_INVALID_ARG;

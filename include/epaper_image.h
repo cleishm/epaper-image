@@ -7,10 +7,10 @@
  * diffusion to panel ink codes. Rows of ink codes are then reduced to a
  * preview, packed for the panel, or both.
  *
- * Each push or pop does one row's work: a row and its filter windows (a
- * resampler pop's vertical window grows with the vertical shrink ratio). So
- * a frame can be rendered in steps: pause between any two calls,
- * or abandon a render by not calling again. The output depends only on the
+ * Each push or pop does the work for one row: the row and its filter windows.
+ * (A resampler pop's vertical window grows with the vertical shrink ratio.) So
+ * a frame can be rendered in steps. The caller can pause between any two calls,
+ * or stop a render by not calling again. The output depends only on the
  * configurations and the input rows, not on where the caller pauses.
  */
 
@@ -86,9 +86,11 @@ typedef struct {
     /** Value written to the panel for this ink. */
     uint8_t code;
     /** Ideal colour of the ink, for nominal previews. A colour panel's init also
-     *  compares these to check which ink is white: all zero skips that check. */
+     *  compares these to check which ink is white. If all are zero, that check
+     *  is skipped. */
     epi_rgb_t nominal;
-    /** What the panel shows: drives matching, error and measured previews. */
+    /** The colour the panel shows. Matching, the diffused error and measured
+     *  previews use it. */
     epi_rgb_t measured;
 } epi_ink_t;
 
@@ -97,8 +99,8 @@ typedef struct {
  *
  * Start a custom intent from a preset and change the values you want, as in
  * `epi_intent_t it = *epi_panel_preset(panel, NULL); it.tone = 0.3f;`. A
- * zero-initialised intent is valid but renders poorly: vibrance 0 removes
- * colour (1 is off), and detail and adapt 0 are far from every preset's 0.75
+ * zero-initialised intent is valid but renders poorly. Vibrance 0 removes
+ * colour (1 is off), and detail 0 and adapt 0 are far from every preset's 0.75
  * and 0.5.
  */
 typedef struct {
@@ -136,7 +138,7 @@ typedef struct epi_panel {
     /** Inks in matching order; grey panels list levels darkest first. */
     const epi_ink_t* inks;
     size_t ink_count;
-    /** Detail blur sigma in panel pixels (informational; the tables hold the kernel). */
+    /** Detail blur sigma in panel pixels (informational; the tables store the kernel). */
     float detail_sigma;
     /** Presets; [0] is the default. */
     const epi_preset_t* presets;
@@ -150,10 +152,10 @@ typedef struct epi_panel {
      * of one glass share an ID only when those match. All zeros means unknown,
      * e.g. a hand-built panel.
      *
-     * It does not cover the rendering algorithm, so pair it with epi_version()
-     * to tell whether a stored frame is current, nor the mapping from preset
-     * names to intents. The bytes are opaque: compare them, but don't rely on
-     * how they are computed.
+     * It does not cover the rendering algorithm or the mapping from preset
+     * names to intents. To tell whether a stored frame is current, check both
+     * the ID and epi_version(). The bytes are opaque. Compare them, but don't
+     * rely on how they are computed.
      */
     uint8_t id[16];
 } epi_panel_t;
@@ -201,9 +203,9 @@ typedef struct {
     uint16_t width, height;
     /**
      * @c level_count levels, darkest first. The measured colours' luminance
-     * (CIE Y of the sRGB8 value) must increase strictly from first to last;
-     * codes are free (they are what the panel is sent). Copied by
-     * epi_grey_panel_init(), so this array may be freed afterwards.
+     * (CIE Y of the sRGB8 value) must increase strictly from first to last.
+     * Init does not check the codes: they are the values sent to the panel.
+     * Copied by epi_grey_panel_init(), so this array may be freed afterwards.
      */
     const epi_ink_t* levels;
     /** 2..16. */
@@ -223,12 +225,12 @@ size_t epi_grey_panel_size(const epi_grey_panel_config_t* cfg);
 /**
  * @brief Build a grey panel in caller-provided storage from measured levels.
  *
- * The storage holds the #epi_panel_t, its derived tables (each level's Y
+ * The storage contains the #epi_panel_t, its derived tables (each level's Y
  * relative to the lightest, the decision thresholds and the Q15 Gaussian
- * detail kernel) and a copy of the levels; it must outlive the panel and
- * every converter using it, and needs no particular alignment or contents.
+ * detail kernel) and a copy of the levels. It must outlive the panel and
+ * every converter using it. It needs no particular alignment or contents.
  * Nothing is allocated. Init uses only deterministic arithmetic, so the
- * same config gives the same panel on every target.
+ * same config produces the same panel on every target.
  *
  * The panel offers three presets: Default (tone 0.5), Soft (tone 0) and
  * Deep (tone 1), each with detail 0.75, adapt 0.5 (ignored on grey),
@@ -238,11 +240,12 @@ size_t epi_grey_panel_size(const epi_grey_panel_config_t* cfg);
  * @param storage Storage for the panel.
  * @param size    Bytes at @p storage.
  * @param out     Set to the panel on success, else to NULL.
- * @param reason  May be NULL. Set to NULL on entry, and on every EPI_ERR_INVALID_ARG
- *                return to a short static NUL-terminated English string saying why
- *                the config or levels were rejected; it stays NULL on EPI_OK and on
- *                EPI_ERR_WORKSPACE_TOO_SMALL. For logs and people: the wording may
- *                change, so don't compare or parse it.
+ * @param reason  May be NULL. Set to NULL on entry. On every EPI_ERR_INVALID_ARG
+ *                return, set to a short static NUL-terminated English string that
+ *                says why the config or levels were rejected. It stays NULL on
+ *                EPI_OK and on EPI_ERR_WORKSPACE_TOO_SMALL. The string is for logs
+ *                and people, and its wording may change, so don't compare or parse
+ *                it.
  *
  * @return EPI_OK; EPI_ERR_INVALID_ARG for a NULL pointer, a zero size, a
  *         level count outside 2..16, sigma outside (0, 10.5], levels whose
@@ -263,16 +266,17 @@ epi_err_t epi_grey_panel_init(
 /**
  * @brief Progress callback of epi_colour_panel_init().
  *
- * Called regularly during the slow part of init, with @p done counting up from 1
- * and reaching @p total on success; divide by @p total, which is not a fixed
- * number. It may yield or delay the calling task. It must not touch the storage
- * that init is filling or change the config, and it runs on init's stack, on top
- * of its stack use. It has no effect on the panel built.
+ * Called regularly during the slow part of init. @p done counts up from 1 and
+ * reaches @p total on success. For a fraction, divide @p done by @p total: the
+ * total is not a fixed number.
+ * The callback may yield or delay the calling task. It must not touch the
+ * storage that init is filling, or change the config. It runs on init's stack,
+ * in addition to init's own stack use. It has no effect on the panel built.
  *
  * @param ctx   The config's @c progress_ctx.
  * @param done  Steps finished so far.
  * @param total Steps in all.
- * @return true to continue; false to cancel, whereupon init returns
+ * @return true to continue; false to cancel. After false, init returns
  *         #EPI_ERR_CANCELLED (also when @p done equals @p total).
  */
 typedef bool (*epi_progress_fn_t)(void* ctx, unsigned done, unsigned total);
@@ -282,9 +286,9 @@ typedef bool (*epi_progress_fn_t)(void* ctx, unsigned done, unsigned total);
  *
  * The offset added to the target's ink-relative CIELAB a* and b* at final L*
  * @c lstar, so that greys built from coloured inks look neutral on the glass.
- * Between knots the offset is interpolated linearly in L*; below the first knot
- * and above the last it is zero. Saturated colours take none of it: the offset
- * fades out between chroma 12 and 32.
+ * Between knots, the offset is interpolated linearly in L*. Below the first knot
+ * and above the last, it is zero. The offset fades out between chroma 12 and 32,
+ * so saturated colours get none of it.
  */
 typedef struct {
     float lstar; /**< Final L*, in [0, 100], strictly ascending across the knots. */
@@ -295,15 +299,16 @@ typedef struct {
 /**
  * @brief A colour panel's cast field.
  *
- * An offset over the intended colour that corrects the colour shift of dithered
- * ink mixes away from the grey axis. It is a grid of a* and b* offsets over
- * ink-relative CIELAB, interpolated trilinearly. A node is looked up by the
- * intended colour in the hull with its chroma reduced by 2, so the grey axis is
- * untouched: colours of chroma 2 or less take only the neutral-cast correction.
- * Elsewhere the field's offset adds to the neutral-cast offset at the colour's
- * L*, taken in full rather than fading with chroma. Beyond the grid the nearest
- * edge's offsets apply. The offsets should be zero where a* and b* are zero, or
- * colours step where their chroma passes 2.
+ * An offset, indexed by the intended colour, that corrects the colour shift of
+ * dithered ink mixes away from the grey axis. It is a grid of a* and b* offsets
+ * over ink-relative CIELAB, interpolated trilinearly. A node is looked up by the
+ * intended colour in the hull with its chroma reduced by 2. So the grey axis is
+ * unchanged, and colours of chroma 2 or less get only the neutral-cast
+ * correction. Elsewhere the field's offset is added to the neutral-cast offset
+ * at the colour's L*, and the neutral-cast offset is applied in full, without
+ * fading with chroma. Beyond the grid, the nearest edge's offsets are used. The
+ * offsets should be zero where a* and b* are zero. Otherwise colours change in a step where their chroma
+ * passes 2.
  *
  * The nodes are 5 CIELAB units apart on every axis, the first at (@c lstar0,
  * @c a0, @c b0).
@@ -314,7 +319,7 @@ typedef struct {
     uint8_t lstar_count, a_count, b_count;
     /**
      * @c lstar_count · @c a_count · @c b_count (a*, b*) pairs, in units of 1/256,
-     * each in [−7680, 7680] (±30); L* outermost, then a*, then b*. Not copied, so
+     * each in [−7680, 7680] (±30). L* is outermost, then a*, then b*. Not copied, so
      * it must outlive the panel.
      */
     const int16_t* offsets;
@@ -331,8 +336,8 @@ typedef struct {
     uint16_t width, height;
     /**
      * @c ink_count inks, in the order the panel should match them (ties go to
-     * the earlier ink); codes are free (they are what the panel is sent).
-     * Copied by epi_colour_panel_init(), so this array may be freed afterwards.
+     * the earlier ink). Init does not check the codes: they are the values
+     * sent to the panel. Copied by epi_colour_panel_init(), so this array may be freed afterwards.
      */
     const epi_ink_t* inks;
     /** 5..16: four inks can't surround the neutral axis. */
@@ -364,10 +369,10 @@ typedef struct {
  * @brief Storage bytes epi_colour_panel_init() needs for @p cfg, or 0 if the
  *        structure of @p cfg is invalid.
  *
- * Checks the pointers, sizes, ink count, sigma, neutral knots and cast field. The inks are validated by
- * epi_colour_panel_init(), because that check is its slow part, so a non-zero
- * size does not mean the inks are accepted. Includes alignment slack, so any
- * storage pointer may be passed.
+ * Checks the pointers, sizes, ink count, sigma, neutral knots and cast field.
+ * The inks are validated by epi_colour_panel_init(), because that check is its
+ * slow part. So a non-zero size does not mean the inks are accepted. Includes
+ * alignment slack, so any storage pointer may be passed.
  */
 size_t epi_colour_panel_size(const epi_colour_panel_config_t* cfg);
 
@@ -400,13 +405,14 @@ size_t epi_colour_panel_size(const epi_colour_panel_config_t* cfg);
  * @param storage Storage for the panel.
  * @param size    Bytes at @p storage.
  * @param out     Set to the panel on success, else to NULL.
- * @param reason  May be NULL. Set to NULL on entry, and on every EPI_ERR_INVALID_ARG
- *                return to a short static NUL-terminated English string saying why
- *                the config or inks were rejected; it stays NULL on EPI_OK and on
- *                EPI_ERR_WORKSPACE_TOO_SMALL and EPI_ERR_CANCELLED. For logs and
- *                people: the wording may change, so don't compare or parse it.
+ * @param reason  May be NULL. Set to NULL on entry. On every EPI_ERR_INVALID_ARG
+ *                return, set to a short static NUL-terminated English string that
+ *                says why the config or inks were rejected. It stays NULL on EPI_OK
+ *                and on EPI_ERR_WORKSPACE_TOO_SMALL and EPI_ERR_CANCELLED. The
+ *                string is for logs and people, and its wording may change, so
+ *                don't compare or parse it.
  *
- * @return EPI_OK; EPI_ERR_INVALID_ARG for a NULL pointer (@c cfg is judged
+ * @return EPI_OK; EPI_ERR_INVALID_ARG for a NULL pointer (@c cfg is checked
  *         first, then @p storage and @p out), a zero size, an ink count outside
  *         5..16, sigma outside (0, 10.5], more than 16 neutral knots, a NULL
  *         @c neutral with a non-zero count or the reverse, a knot outside the
@@ -425,7 +431,7 @@ size_t epi_colour_panel_size(const epi_colour_panel_config_t* cfg);
  *         the hull; or a hue whose most saturated in-hull colour is within 0.5 L*
  *         of the ends of the neutral range;
  *         EPI_ERR_WORKSPACE_TOO_SMALL if @p size is below
- *         epi_colour_panel_size(), before the inks are looked at;
+ *         epi_colour_panel_size(), before the inks are checked;
  *         EPI_ERR_CANCELLED if @c cfg->progress returned false. @p *out is NULL
  *         on error.
  */
@@ -459,7 +465,7 @@ typedef struct {
     bool low_memory;
 } epi_config_t;
 
-/** @brief Converter state (opaque; lives in the caller's workspace). */
+/** @brief Converter state (opaque; stored in the caller's workspace). */
 typedef struct epi_converter epi_converter_t;
 
 /**
@@ -475,8 +481,8 @@ size_t epi_converter_workspace_size(const epi_config_t* cfg);
 /**
  * @brief Initialise a converter in caller-provided memory.
  *
- * All validation happens here. The library never allocates; the workspace
- * holds the whole converter and must outlive it (as must @c cfg->panel).
+ * All validation happens here. The library never allocates. The workspace
+ * contains the whole converter and must outlive it (as must @c cfg->panel).
  * The workspace needs no particular alignment or contents.
  *
  * @return EPI_OK; EPI_ERR_INVALID_ARG for a NULL pointer, a zero width or
@@ -492,15 +498,15 @@ epi_err_t epi_converter_init(const epi_config_t* cfg, void* workspace, size_t si
  * @brief Push the next input row (@c width pixels), top to bottom.
  *
  * Output rows lag input rows by the detail blur's radius r (18 on the
- * EL133UF1): output row y is ready once input row min(y + r, height − 1)
- * has been pushed, so pushing the last row releases all remaining rows.
+ * EL133UF1). Output row y is ready once input row min(y + r, height − 1)
+ * has been pushed, so pushing the last row makes all remaining rows ready.
  *
  * Contract: call epi_converter_pop() (or epi_converter_pop_undithered(),
  * whichever this converter pops with) until it returns EPI_ERR_NOT_READY (or
- * EPI_ERR_FINISHED) after every push. A push the converter cannot hold
- * because earlier rows were not drained is a programming error: it asserts
- * in debug builds and is rejected (no memory is touched, push returns
- * EPI_ERR_NOT_DRAINED) otherwise. Pushes after @c height rows return
+ * EPI_ERR_FINISHED) after every push. A push that the converter has no room
+ * for, because earlier rows were not drained, is a programming error. It
+ * asserts in debug builds. Otherwise it is rejected (no memory is touched, and
+ * push returns EPI_ERR_NOT_DRAINED). Pushes after @c height rows return
  * EPI_ERR_FINISHED, without asserting.
  *
  * @return EPI_OK if the row was accepted; EPI_ERR_INVALID_ARG for a NULL
@@ -528,11 +534,11 @@ epi_err_t epi_converter_pop(epi_converter_t* c, uint8_t* out_row);
  * @brief Pop the next output row as colours, without dithering, if one is
  *        ready.
  *
- * A quick draft of the render, for example at a reduced size: each pixel is
- * the colour the dither aims for, in the panel's measured ink colours, which
- * is close to what epi_preview_push() and epi_preview_pop() show for a dither
+ * A quick draft of the render, for example at a reduced size. Each pixel is
+ * the dither's target colour, in the panel's measured ink colours. This is
+ * close to what epi_preview_push() and epi_preview_pop() show for a dither
  * of the same rows. @p out_row receives @c width sRGB8 colours, not ink
- * codes, so the row goes to neither epi_pack_row() nor epi_preview_push().
+ * codes, so don't pass the row to epi_pack_row() or epi_preview_push().
  * There are no nominal colours.
  *
  * Rows become ready as for epi_converter_pop(), and pushes follow the same
@@ -584,10 +590,10 @@ typedef struct {
  *
  * The source rectangle is resampled to dst_w × dst_h by separable
  * convolution: a horizontal pass, rounded and clamped to 8 bits, then a
- * vertical pass. Along each axis, scale = rectangle extent / output size;
- * output pixel i is centred at src.x + (i + 0.5)·scale and reads the source
- * pixels within the filter's support of it (scaled by max(1, scale)), with
- * weights normalised to sum 1 and held in 22-bit fixed point. An axis at
+ * vertical pass. Along each axis, scale = rectangle extent / output size.
+ * Output pixel i is centred at src.x + (i + 0.5)·scale. It reads the source
+ * pixels within the filter's support of it (scaled by max(1, scale)). The
+ * weights are normalised to sum 1 and stored in 22-bit fixed point. An axis at
  * scale 1 from offset 0, or a crop at integer offsets the size of the
  * output, is copied. When src_height > 100·src_width and the height
  * shrinks, the vertical pass runs first. The result is pasted at
@@ -598,7 +604,7 @@ typedef struct {
     /**
      * Source image size, ≥ 1 and at most #EPI_MAX_SRC_DIMENSION, with
      * width × height within @c max_src_pixels. These are 32-bit so that a
-     * 32-bit declared size can be assigned directly: a large or negative
+     * 32-bit declared size can be assigned directly. A large or negative
      * value is rejected, not wrapped to a valid size.
      */
     uint32_t src_width, src_height;
@@ -612,8 +618,8 @@ typedef struct {
     uint16_t dst_width, dst_height;
     /**
      * Placement of the resampled dst_w × dst_h rectangle (each ≥ 1) in the
-     * output. It may overhang or miss the output entirely; it is clipped,
-     * and only its visible part is computed.
+     * output. It may extend past the output or miss it entirely. It is
+     * clipped, and only its visible part is computed.
      */
     int32_t dst_x, dst_y;
     uint16_t dst_w, dst_h;
@@ -630,7 +636,7 @@ typedef struct {
     uint32_t max_src_pixels;
 } epi_resampler_config_t;
 
-/** @brief Resampler state (opaque; lives in the caller's workspace). */
+/** @brief Resampler state (opaque; stored in the caller's workspace). */
 typedef struct epi_resampler epi_resampler_t;
 
 /**
@@ -661,16 +667,16 @@ size_t epi_resampler_workspace_size(const epi_resampler_config_t* cfg);
  * @brief Initialise a resampler in caller-provided memory.
  *
  * Init builds the horizontal coefficients in one call, with no progress
- * callback; its time grows with the horizontal taps, about the visible output
- * width × the filter's support scaled by the reduction (LANCZOS3 takes two
- * sines per tap), so a very wide source against a normal output costs most. On
- * a slow target, bound src_width before init, by a check of your own or, for
- * the area, with @c max_src_pixels.
+ * callback. Its time grows with the number of horizontal taps, which is about
+ * the visible output width × the filter's support scaled by the reduction.
+ * (LANCZOS3 computes two sines per tap.) So a very wide source with a normal
+ * output is slowest. On a slow target, limit src_width before init with a check
+ * of your own, or limit the area with @c max_src_pixels.
  *
  * @return EPI_OK; EPI_ERR_INVALID_ARG if @p cfg is invalid (see
  *         #epi_resampler_config_t), a pointer is NULL, or the workspace can't
  *         be addressed (over SIZE_MAX, possible on a 32-bit target, where
- *         epi_resampler_workspace_size() gives 0);
+ *         epi_resampler_workspace_size() returns 0);
  *         EPI_ERR_SOURCE_TOO_LARGE if the source is over the limit;
  *         EPI_ERR_WORKSPACE_TOO_SMALL if @p size is below
  *         epi_resampler_workspace_size(). @p *out is NULL on error.
@@ -682,14 +688,14 @@ epi_err_t epi_resampler_init(const epi_resampler_config_t* cfg, void* workspace,
  *
  * Only rows the output reads are processed; the others (outside the source
  * rectangle's vertical window, or below the visible placement) are counted
- * and skipped. Pushing the last source row releases every remaining output
- * row.
+ * and skipped. Pushing the last source row makes every remaining output row
+ * ready.
  *
  * Contract: call epi_resampler_pop() until it returns EPI_ERR_NOT_READY (or
- * EPI_ERR_FINISHED) after every push. A push the ring cannot hold because
- * earlier rows were not drained is a programming error: it asserts in debug
- * builds and is rejected (no memory is touched, push returns
- * EPI_ERR_NOT_DRAINED) otherwise. Pushes after @c src_height rows return
+ * EPI_ERR_FINISHED) after every push. A push that the ring has no room for,
+ * because earlier rows were not drained, is a programming error. It asserts in
+ * debug builds. Otherwise it is rejected (no memory is touched, and push returns
+ * EPI_ERR_NOT_DRAINED). Pushes after @c src_height rows return
  * EPI_ERR_FINISHED, without asserting.
  *
  * @return EPI_OK if the row was accepted, including a row counted and
@@ -704,17 +710,17 @@ epi_err_t epi_resampler_push(epi_resampler_t* r, const epi_rgb_t* src_row);
  * @brief Pop the next output row (@c dst_width pixels), if one is ready.
  *
  * Rows come out top to bottom. A background row above the placement is
- * ready at once (even before any push); a placement row as soon as the last
- * source row of its vertical window has been pushed; rows below the
- * placement right after the last placement row.
+ * ready at once, even before any push. A placement row is ready as soon as the
+ * last source row of its vertical window has been pushed. Rows below the
+ * placement are ready right after the last placement row.
  *
  * @return EPI_OK if a row was written; EPI_ERR_INVALID_ARG for a NULL
  *         argument; EPI_ERR_FINISHED if all @c dst_height rows have been
  *         popped; EPI_ERR_NOT_READY if none is ready yet.
  *
  * Typical loop (the converter must be drained after every converter push,
- * not once per source row, because one source row can release many output
- * rows):
+ * not once per source row, because one source row can make many output rows
+ * ready):
  * @code
  * for (each source row src) {
  *     epi_resampler_push(r, src);
@@ -736,11 +742,11 @@ epi_err_t epi_resampler_pop(epi_resampler_t* r, epi_rgb_t* dst_row);
  * Reads src_width/src_height/dst_width/dst_height; writes src and
  * dst_x..dst_h. @p region is the part of the source to frame, NULL for the
  * whole source. With scale = max(dst_width/region.w, dst_height/region.h)
- * (float), the axis that sets the scale takes the whole region extent
- * exactly, and the other takes dst/scale (at most the region extent),
+ * (float), the axis that sets the scale uses the whole region extent
+ * exactly. The other axis uses dst/scale (at most the region extent),
  * centred within the region: region start + (region extent − size)/2. The
- * placement is the whole output. It does not check the source size limit;
- * the resampler does.
+ * placement is the whole output. It does not check the source size limit.
+ * The resampler does.
  *
  * @return EPI_OK; EPI_ERR_INVALID_ARG, with @p cfg unchanged, for a NULL
  *         @p cfg, a zero size, a region that breaks the rectangle rule
@@ -756,7 +762,7 @@ epi_err_t epi_layout_cover(epi_resampler_config_t* cfg, const epi_rect_t* region
  * scale = min(dst_width/region.w, dst_height/region.h) (float),
  * dst_w = round(region.w·scale), half away from zero, kept in
  * [1, dst_width]; dst_x = (dst_width − dst_w)/2, rounded down; likewise y.
- * It does not check the source size limit; the resampler does.
+ * It does not check the source size limit. The resampler does.
  *
  * @return EPI_OK; EPI_ERR_INVALID_ARG, with @p cfg unchanged, for a NULL
  *         @p cfg, a zero size, a region that breaks the rectangle rule
@@ -775,10 +781,10 @@ epi_err_t epi_layout_fit(epi_resampler_config_t* cfg, const epi_rect_t* region);
  * [j·src, (j+1)·src). A preview pixel is the mean of its source pixels' linear
  * colours (each ink's sRGB8 colour through the sRGB EOTF, Q16), weighted by the
  * exact integer overlaps and rounded to the nearest integer, halves up. Its
- * value is the sRGB8 code nearest in linear light; a mean midway between two
- * codes takes the lower. A block of one ink gives exactly that ink's colour, and
- * a preview the size of the source is exactly the inks' colours. No floating
- * point is used, so the output is byte-identical on every platform.
+ * value is the sRGB8 code nearest in linear light. A mean midway between two
+ * codes rounds to the lower. A block of one ink produces exactly that ink's
+ * colour, and a preview the size of the source is exactly the inks' colours.
+ * No floating point is used, so the output is byte-identical on every platform.
  */
 typedef struct {
     /** Supplies the inks' colours; read only by epi_preview_init(). */
@@ -793,7 +799,7 @@ typedef struct {
     bool nominal;
 } epi_preview_config_t;
 
-/** @brief Preview reducer state (opaque; lives in the caller's workspace). */
+/** @brief Preview reducer state (opaque; stored in the caller's workspace). */
 typedef struct epi_preview epi_preview_t;
 
 /**
@@ -808,7 +814,7 @@ size_t epi_preview_workspace_size(const epi_preview_config_t* cfg);
 /**
  * @brief Initialise a preview reducer in caller-provided memory.
  *
- * The library never allocates; the workspace holds the whole reducer and must
+ * The library never allocates. The workspace contains the whole reducer and must
  * outlive it. The workspace needs no particular alignment or contents.
  *
  * @return EPI_OK; EPI_ERR_INVALID_ARG for a NULL pointer, a panel with no inks,
@@ -820,15 +826,15 @@ epi_err_t epi_preview_init(const epi_preview_config_t* cfg, void* workspace, siz
 
 /**
  * @brief Push the next row of @c src_width ink codes (as epi_converter_pop()
- *        gives them), top to bottom.
+ *        returns them), top to bottom.
  *
- * One push finishes at most one preview row. A row holding a code that is not
- * one of the panel's inks is rejected and leaves the reducer unchanged.
+ * One push finishes at most one preview row. A row that contains a code that is
+ * not one of the panel's inks is rejected, and the reducer is not changed.
  *
  * Contract: call epi_preview_pop() until it stops returning EPI_OK after every
- * push. A push while a finished row is undrained is a programming error: it
- * asserts in debug builds and is rejected (no memory is touched, push returns
- * EPI_ERR_NOT_DRAINED) otherwise. Pushes after @c src_height rows return
+ * push. A push while a finished row is undrained is a programming error. It
+ * asserts in debug builds. Otherwise it is rejected (no memory is touched, and
+ * push returns EPI_ERR_NOT_DRAINED). Pushes after @c src_height rows return
  * EPI_ERR_FINISHED, without asserting.
  *
  * @return EPI_OK if the row was accepted; EPI_ERR_INVALID_ARG for a NULL
@@ -867,7 +873,7 @@ typedef enum {
 size_t epi_pack_row_size(epi_pack_format_t format, uint16_t width);
 
 /**
- * @brief Pack one row of ink codes (as epi_converter_pop() gives them) for the
+ * @brief Pack one row of ink codes (as epi_converter_pop() returns them) for the
  *        panel.
  *
  * Stateless. @p out_row receives epi_pack_row_size() bytes, and a partial last

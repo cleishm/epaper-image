@@ -506,8 +506,8 @@ void test_converter_reinit_dirty(void) {
     free(img);
 }
 
-/* Pushing without draining: the converter holds r + 1 undrained rows; the
- * next push asserts (debug) or is rejected with EPI_ERR_NOT_DRAINED without
+/* Pushing without draining. The converter stores r + 1 undrained rows. The
+ * next push asserts (debug), or is rejected with EPI_ERR_NOT_DRAINED without
  * touching memory (release). */
 static void violate_drain(epi_converter_t* c, const epi_rgb_t* img, int w, int pushes) {
     for (int y = 0; y < pushes; y++) {
@@ -579,7 +579,7 @@ void test_converter_drain_violation(void) {
     free(buf);
     free(img);
 #if !defined(NDEBUG) && !defined(HAVE_DEATH_TEST)
-    /* After the frees: the ignore leaves the test at once. */
+    /* After the frees, because the ignore ends the test at once. */
     TEST_IGNORE_MESSAGE("debug build without fork: the contract assert is not testable here");
 #endif
 }
@@ -846,9 +846,9 @@ void test_converter_undithered_counts(void) {
     }
 }
 
-/* A white page gives the white ink's measured colour on every panel and preset;
- * a black page gives the black ink's on grey panels (the toe leaves the darkest
- * level solid). */
+/* A white page produces the white ink's measured colour on every panel and
+ * preset. A black page produces the black ink's on grey panels (the toe keeps
+ * the darkest level solid). */
 void test_converter_undithered_white_black(void) {
     enum { W = 23, H = 41 };
     epi_rgb_t* img = xmalloc(W * H * sizeof *img);
@@ -890,9 +890,9 @@ void test_converter_undithered_white_black(void) {
     free(img);
 }
 
-/* NULL arguments are rejected with no change of state; once a pop of one kind
- * has written a row, the other kind is rejected with no change of state, and
- * the first kind goes on to give the same output as a run of it alone. A
+/* NULL arguments are rejected with no change of state. Once a pop of one kind
+ * has written a row, the other kind is rejected with no change of state. The
+ * first kind then continues to produce the same output as a run of it alone. A
  * pop that writes nothing (not ready) fixes no kind, and init starts afresh. */
 void test_converter_undithered_one_pop_kind(void) {
     const int w = 13, h = 50;
@@ -984,7 +984,8 @@ static const uint64_t undithered_goldens[3][4] = {
 _Static_assert(sizeof undithered_goldens / sizeof undithered_goldens[0] == BUILTIN_COUNT, "a row per built-in panel");
 
 /* FNV-1a 64 of all undithered rows in order, hashed a row at a time so only one
- * row of output is held (the ESP32's largest free block takes the image alone). */
+ * row of output is stored (the image alone fills the ESP32's largest free
+ * block). */
 static uint64_t undithered_hash(const epi_config_t* cfg, const epi_rgb_t* img) {
     size_t size = epi_converter_workspace_size(cfg);
     TEST_ASSERT_NOT_EQUAL(0, size);

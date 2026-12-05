@@ -1,6 +1,7 @@
 /*
- * SHA-256 (FIPS 180-4), for the panel ID (src/epi_panel_id.c). Portable:
- * integer operations only, the same digest on every target and byte order.
+ * SHA-256 (FIPS 180-4), for the panel ID (src/epi_panel_id.c). It is portable.
+ * It uses only integer operations and returns the same digest on every target
+ * and byte order.
  */
 #ifndef EPI_SHA256_H
 #define EPI_SHA256_H

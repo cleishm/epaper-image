@@ -97,7 +97,7 @@ def _is_int(v) -> bool:
 
 def cast_field_json(panel: Panel) -> dict | None:
     """The panel's cast-field JSON, parsed, or None. Checked here: the shape, and that every integer fits the C
-    type it becomes; epi_colour_panel_init judges the ranges."""
+    type it becomes. epi_colour_panel_init checks the ranges."""
     if panel.cast_field is None:
         return None
     data = _panel_json(panel, panel.cast_field, "cast-field")
@@ -165,7 +165,7 @@ def derive(panel: Panel) -> Derived:
     if len(panel.codes) != len(panel.ink_names):
         raise PanelError(f"{panel.name}: {len(panel.codes)} codes for {len(panel.ink_names)} inks")
     check_presets(panel)
-    # Each ink as code, measured R G B, then nominal R G B; entries hold (nominal, measured).
+    # Each ink as code, measured R G B, then nominal R G B; entries are (nominal, measured).
     inks = [str(v) for code, (nominal, measured) in zip(panel.codes, entries.values())
             for v in (code, *measured, *nominal)]
     neutral = neutral_json(panel)
@@ -213,7 +213,7 @@ def midtone_monotone(lstar_min_q8: int) -> bool:
 
 
 def check_presets(panel: Panel) -> None:
-    """What epi_intent_init asks of a preset; epi_converter_init needs at least one."""
+    """What epi_intent_init requires of a preset. epi_converter_init needs at least one."""
     if not panel.presets:
         raise PanelError(f"{panel.name}: no presets")
     for pr in panel.presets:
@@ -258,7 +258,7 @@ def render_id(panel_id) -> str:
 
 
 def srgb_tables() -> tuple[list[int], list[list[int]]]:
-    """(epi_srgb_to_lin_q16, epi_srgb_to_xyz_q16) as ints: what src/epi_srgb.c holds."""
+    """(epi_srgb_to_lin_q16, epi_srgb_to_xyz_q16) as ints: what src/epi_srgb.c stores."""
     return [q(srgb_to_linear(u), 16) for u in range(256)], [[q(v, 16) for v in row] for row in M_RGB_TO_XYZ]
 
 

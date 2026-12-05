@@ -1,5 +1,5 @@
 /* The test list shared by every runner (tests/test_runner.c on the host,
- * tests/esp_idf/main/app_main.c on ESP-IDF). Test functions live in test_*.c. */
+ * tests/esp_idf/main/app_main.c on ESP-IDF). Test functions are in test_*.c. */
 #include "test_list.h"
 
 #include "unity.h"

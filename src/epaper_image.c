@@ -26,7 +26,7 @@ const char* epi_strerror(epi_err_t err) {
     return "unknown error";
 }
 
-/* ASCII letters fold to lower case; no locale is consulted. */
+/* Folds ASCII letters to lower case. It does not use the locale. */
 static char fold(char c) {
     return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
 }

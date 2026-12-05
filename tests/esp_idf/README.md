@@ -47,9 +47,9 @@ done
 ./run_qemu.sh esp32c3    # RISC-V; log in build_esp32c3/qemu.log
 ```
 
-`sdkconfig.qemu` sets the UART0 console, which QEMU captures, in place of the
-esp32s3 hardware console below: QEMU does not emulate the esp32s3
-USB-Serial-JTAG port. CI (the `esp-idf-qemu` job) builds and runs the suite
+`sdkconfig.qemu` sets the UART0 console, which QEMU captures. It replaces the
+esp32s3 hardware console described below, because QEMU does not emulate the
+esp32s3 USB-Serial-JTAG port. CI (the `esp-idf-qemu` job) builds and runs the suite
 this way on all three targets.
 
 `run_qemu.sh <target> [timeout_s]` runs `idf.py qemu` (which also rebuilds

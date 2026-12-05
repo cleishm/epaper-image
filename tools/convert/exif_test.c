@@ -15,7 +15,7 @@ static int failures;
         }                                                                                                              \
     } while (0)
 
-/* SOI, an APP0, an APP1 EXIF block whose IFD0 holds a Make entry and
+/* SOI, an APP0, an APP1 EXIF block whose IFD0 has a Make entry and
  * then `tag` (Orientation when 0x0112) with value v, then SOS. */
 static size_t make_jpeg(uint8_t* b, int le, uint16_t tag, uint16_t v) {
     size_t n = 0;

@@ -1,17 +1,19 @@
 # panelgen
 
 panelgen generates the C library's constant tables (docs/design.md, "Panel
-tables"). Colour panels come from the library's own derivation:
+tables"). Colour panels use the library's own derivation.
 `panelgen/gen.py` compiles `colour_tables.c` with `src/epi_colour_panel.c` and the
-sources it links, runs it on the panel's size, inks, codes, σ, neutral-cast knots
-and cast field, and renders the integers and panel ID it prints as C. `panelgen/grey.py` computes and renders grey calibrations, and
-`panelgen/colour.py` holds the sRGB constants behind `src/epi_srgb.c`.
+sources it links. It runs the program on the panel's size, inks, codes, σ,
+neutral-cast knots and cast field, and writes the integers and panel ID that it
+prints as C. `panelgen/grey.py` computes and writes grey calibrations.
+`panelgen/colour.py` stores the sRGB constants that `src/epi_srgb.c` is
+generated from.
 
-Set up this tool's venv first, from `tools/panelgen` (only pytest; see
+Set up this tool's venv first, from `tools/panelgen`. It needs only pytest (see
 `requirements.txt`):
 `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
-Generating a colour panel also needs a C compiler that takes `cc`'s flags: `$CC`,
-or else `cc`.
+Generating a colour panel also needs a C compiler that accepts `cc`'s flags. It
+uses `$CC`, or else `cc`.
 
 ```sh
 cd tools/panelgen && .venv/bin/python -m panelgen          # write
@@ -32,30 +34,31 @@ It writes:
   …`), `src/panels/<glass>.c` with one grey calibration per mode. See
   [Grey calibrations](#grey-calibrations).
 
-Panels are defined in `panelgen/panels.py`. A definition holds the codes, the
+Panels are defined in `panelgen/panels.py`. A definition has the codes, the
 size, σ, the presets and optionally a neutral-cast JSON (`neutral`, repo-relative;
 docs/design.md "Neutral cast") and a cast-field JSON (`cast_field`, repo-relative;
 `epi_cast_field_t`). The measured inks come from the ink table it
 names (`panelgen/palette.py`). The neutral-cast JSON is
-`{"panel": <ident>, "source": <how it was measured>, "knots": [[L*, a*, b*], ...]}`;
-the EL133UF1's is `measurements/el133uf1-neutral-2026-11-05.json`. The cast-field
+`{"panel": <ident>, "source": <how it was measured>, "knots": [[L*, a*, b*], ...]}`.
+The EL133UF1's is `measurements/el133uf1-neutral-2026-11-05.json`. The cast-field
 JSON is `{"panel": <ident>, "source": <what the nodes are>, "origin": [L*, a*, b*],
-"counts": [L*, a*, b*], "offsets": [[a*, b*], ...]}`: the first node in whole
-CIELAB units, the node counts per axis, and the offsets in units of 1/256, L*
-outermost, then a*, then b*. The EL133UF1's is
+"counts": [L*, a*, b*], "offsets": [[a*, b*], ...]}`. `origin` is the first node
+in whole CIELAB units, and `counts` is the node count per axis. `offsets` are in
+units of 1/256, with L* outermost, then a*, then b*. The EL133UF1's is
 `measurements/el133uf1-cast-field-2026-11-27.json`.
 
 Each generated file starts with the command above and a SHA-256 of the
 generator's inputs. For a colour panel those are the panel definition, the ink
-table, the neutral-cast and cast-field JSON (parsed) and a format version. The output is deterministic, so to test
-reproducibility you regenerate and diff (`--check`), which also catches a change
-in the library's derivation. The pytest suite also regenerates the files twice
-into temporary trees and compares them byte for byte.
+table, the neutral-cast and cast-field JSON (parsed) and a format version. The
+output is deterministic. To test reproducibility, regenerate and diff
+(`--check`). This also detects a change in the library's derivation. The
+pytest suite also regenerates the files twice into temporary trees and compares
+them byte for byte.
 
 A colour panel's tables are the same on every platform, because the C determines
 them, and nothing in a colour panel's header depends on line endings. On Windows
-only a grey panel's header differs: a CRLF checkout changes the hash of its JSON,
-and it has different path separators.
+only a grey panel's header differs. A CRLF checkout changes the hash of its JSON,
+and the header has different path separators.
 
 Generation stops with the panel and the reason, and exits with status 2, if:
 
@@ -82,7 +85,7 @@ field of the generated panel to equal what `epi_colour_panel_init` builds.
 A grey panel can also ship as const calibrations, so firmware does not have to
 call `epi_grey_panel_init`. panelgen builds the tables that
 `epi_grey_panel_init` would build at runtime (`src/epi_grey_panel.c`), with the
-same rules, from a levels JSON (a measured calibration; the format is below):
+same rules, from a levels JSON (a measured calibration, in the format below):
 
 ```sh
 cd tools/panelgen && .venv/bin/python -m panelgen gdey075t7 --levels LEVELS.json          # write
@@ -96,10 +99,10 @@ cd tools/panelgen && .venv/bin/python -m panelgen gdey075t7 --levels LEVELS.json
 This writes `src/panels/gdey075t7.c`, which defines one `epi_panel_t` per
 mode, named `epi_panel_<glass>_<mode>` (design.md "Grey panels"):
 `epi_panel_gdey075t7_mono` and `epi_panel_gdey075t7_grey4`. The levels come
-from the JSON entries `gdey075t7_mono` and `gdey075t7_grey4`: `perceived` is
-the measured sRGB8 (darkest first), plus `nominal` and `codes`. The panel
-definition in `panelgen/panels.py` (`GDEY075T7`) gives the rest: name
-"GDEY075T7", 800x480 and σ 5.0. Its presets are the library's
+from the JSON entries `gdey075t7_mono` and `gdey075t7_grey4`. Each entry has
+`perceived` (the measured sRGB8, darkest first), `nominal` and `codes`. The
+panel definition in `panelgen/panels.py` (`GDEY075T7`) has the other values:
+name "GDEY075T7", 800x480 and σ 5.0. Its presets are the library's
 `epi_grey_presets` (`src/epi_grey_presets.c`), which the generated file references
 rather than defining its own.
 
@@ -137,12 +140,13 @@ header and must not ship. A JSON that is not a placeholder must have a
 panels").
 
 `tests/test_grey.py` is the gate. It generates into temporary trees from
-`tests/grey-levels-placeholder.json` (guessed, not measured; with
+`tests/grey-levels-placeholder.json` (guessed, not measured, so it uses
 `--allow-placeholder`), from random 2–16-level ramps and from edge cases (pure
 black, codes out of order, levels 1 sRGB8 step apart). Each generated file is
-compiled with `-Wall -Wextra -Wpedantic -Werror`, then linked with the library
-sources (compiled with `-std=c11 -O2 -ffp-contract=off`, as CMake does; the
-repo's CMake is not used) and with `tests/grey_equiv.c`. That program builds
+compiled with `-Wall -Wextra -Wpedantic -Werror`. It is then linked with the
+library sources and with `tests/grey_equiv.c`. The library sources are compiled
+with `-std=c11 -O2 -ffp-contract=off`, as CMake does, but the repo's CMake is
+not used. That program builds
 each mode at runtime with `epi_grey_panel_init` from the same levels, name, size
 and σ, and requires all of the following to be identical:
 

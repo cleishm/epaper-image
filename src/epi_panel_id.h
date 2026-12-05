@@ -1,5 +1,5 @@
 /*
- * The panel ID (epi_panel_t.id; docs/design.md, "Panel ID"). Its own
+ * The panel ID (epi_panel_t.id; docs/design.md, "Panel ID"). It has its own
  * translation unit, so firmware that links only const panels does not link
  * the hash.
  */
@@ -25,9 +25,9 @@
  *   with a cast field only: i8 lstar0, a0, b0; u8 lstar_count, a_count, b_count;
  *   then every offset as i16, in the order of epi_cast_field_t.offsets
  *
- * integers little-endian. Names and nominal colours are not part of it. At most
- * 16 inks and 16 knots (init's limits); knots may be NULL when knot_count is 0,
- * and field is NULL for none.
+ * Integers are little-endian. Names and nominal colours are not part of it. It
+ * accepts at most 16 inks and 16 knots (init's limits). knots may be NULL when
+ * knot_count is 0. field is NULL when there is no cast field.
  */
 void epi_panel_id(
     uint8_t id[EPI_PANEL_ID_LEN],

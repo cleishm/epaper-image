@@ -30,7 +30,7 @@
 #define ROSE 77
 
 /* Only inks matter here, so the panel has no tables. The codes are sparse and
- * unordered, and each channel takes its own path. */
+ * unordered, and each ink's three channels have different values. */
 static const epi_ink_t HAND_INKS[] = {
     {WHITE, {250, 251, 252}, {255, 255, 255}},
     {BLACK, {1, 2, 3}, {0, 0, 0}},
@@ -156,7 +156,7 @@ void test_preview_pack_row_size(void) {
 }
 
 /* The bytes from the definition: each pixel's slot in its byte, leftmost highest,
- * the slots past the row holding pad (the lightest ink's code, stated by the
+ * and pad in the slots past the row (the lightest ink's code, stated by the
  * caller). A panel with a code too wide for the format is rejected, even for a
  * row whose codes would fit. */
 static void check_pack_panel(const epi_panel_t* p, uint8_t pad) {
@@ -598,7 +598,7 @@ static uint8_t mix(const uint8_t* v, size_t nv, const uint8_t* codes, uint16_t n
 void test_preview_rounding_and_ties(void) {
     const uint8_t half[] = {0, 1}, one_third[] = {0, 0, 1}, two_thirds[] = {0, 1, 1};
 
-    /* A mean exactly midway between two table values takes the lower. */
+    /* A mean exactly midway between two table values maps to the lower one. */
     const uint8_t v01[] = {0, 1}; /* linear 0 and 20: mean 10 */
     TEST_ASSERT_EQUAL_UINT8(0, mix(v01, 2, half, 2));
     const uint8_t v253[] = {253, 254}; /* linear 64373 and 64953: mean 64663 */
@@ -609,7 +609,7 @@ void test_preview_rounding_and_ties(void) {
     TEST_ASSERT_EQUAL_UINT8(1, mix(v01, 2, two_thirds, 3)); /* 40/3 = 13.33 -> 13 */
 
     /* A mean of x.5 rounds up. Linear 64953 and 65536 have mean 65244.5: rounded up
-     * to 65245 it is 291 from 255 and 292 from 254; truncated it would pick 254. */
+     * to 65245 it is 291 from 255 and 292 from 254. Truncated, it would pick 254. */
     const uint8_t v254[] = {254, 255};
     TEST_ASSERT_EQUAL_UINT8(255, mix(v254, 2, half, 2));
 }
@@ -831,7 +831,7 @@ void test_preview_drain_violation(void) {
 #endif
     free(ws);
 #if !defined(NDEBUG) && !defined(HAVE_DEATH_TEST)
-    /* After the frees: the ignore leaves the test at once. */
+    /* After the frees, because the ignore ends the test at once. */
     TEST_IGNORE_MESSAGE("debug build without fork: the contract assert is not testable here");
 #endif
 }

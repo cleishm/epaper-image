@@ -6,34 +6,34 @@
  * placements, random grey panels, 1x1 up to 65535-wide sources), with every
  * buffer allocated at exactly the size the API reports so AddressSanitizer
  * sees any overrun. Cover and fit lay out random regions too, valid,
- * degenerate and invalid: a region that breaks the rectangle rule must be
- * rejected with the config unchanged, and any other result must be a config
+ * degenerate and invalid. A region that breaks the rectangle rule must be
+ * rejected with the config unchanged. Any other result must be a config that
  * init accepts. A separate pass checks the source size limit with sizes
  * and limits at and beyond its edges. Each pipeline must emit exactly as many
  * rows as its configuration promises. The preview reducer and the row packer
  * run the same way on random sizes and codes, including codes they must reject.
  * Random colour ink sets, plausible and extreme, go through
  * epi_colour_panel_init, and each panel it accepts converts a small image with
- * random intents, the last undithered: init must only accept what the
+ * random intents, the last undithered. Init must only accept what the
  * converter can run without undefined behaviour. Converters pop with
  * epi_converter_pop or epi_converter_pop_undithered, and must refuse the other.
  * Source rectangles are also set directly, not only by a layout: not finite,
  * negative, -0, denormal, huge, and slivers at the far edge, which init must
  * reject, or accept and then run. Random neutral-cast knots and cast fields,
- * valid or not, go on the shipped colour inks, and each accepted panel converts
+ * valid or not, are applied to the shipped colour inks, and each accepted panel converts
  * greys, near-neutrals and random rows.
  *
- * Every check exits nonzero with a message in every build type; the
+ * Every check exits nonzero with a message in every build type. The
  * sanitizers report the memory and undefined-behaviour errors.
  *
  *   epaper_image_fuzz [iterations [seed [colour-iterations]]]
  *
- * iterations (default 3000) is the resampler count; the source-limit check
- * runs as many, the converter, the reducer and the packer a third as many
- * each, and the direct rectangles a quarter. An accepted colour panel costs
- * about 400,000 in-gamut tests, so the colour count, which the neutral knots
- * share, is its own, by default a hundredth of iterations. The default seed is fixed,
- * so a run is reproducible; a seed, if given, is mixed into it. Built with
+ * iterations (default 3000) is the resampler count. The source-limit check
+ * runs as many. The converter, the reducer and the packer each run a third as
+ * many, and the direct rectangles a quarter. An accepted colour panel costs
+ * about 400,000 in-gamut tests, so the colour count is a separate argument, by
+ * default a hundredth of iterations. The neutral knots share it. The default
+ * seed is fixed, so a run is reproducible. A seed, if given, is mixed into it. Built with
  * -DEPAPER_IMAGE_BUILD_FUZZ=ON;
  * run under ctest, ideally with -fsanitize=address,undefined.
  */
@@ -196,7 +196,7 @@ static void fuzz_resampler(int iters) {
         c.filter = (epi_filter_t)ru(4);
         c.max_src_pixels = ru(8) ? UINT32_MAX : 0; /* mostly lifted, to keep the size coverage */
         c.background = (epi_rgb_t){(uint8_t)rnd(), (uint8_t)rnd(), (uint8_t)rnd()};
-        bool laid_out = false; /* by a region layout, which must give a config init accepts */
+        bool laid_out = false; /* by a region layout, which must produce a config that init accepts */
         switch (ru(10)) {
         case 0:
             CHECK(epi_layout_cover(&c, NULL) == EPI_OK, "cover of the whole source failed");
@@ -418,9 +418,9 @@ static uint32_t rsize32(void) {
     }
 }
 
-/* Source sizes and limits at and beyond the edges, with the oracle: a zero
- * side is invalid; a side over 65535 or an area over the effective limit is
- * too large; anything else may still be rejected by other rules. */
+/* Source sizes and limits at and beyond the edges, with the oracle. A zero
+ * side is invalid. A side over 65535 or an area over the effective limit is
+ * too large. Anything else may still be rejected by other rules. */
 static void fuzz_limits(int iters) {
     long zero = 0, large = 0, other = 0, built = 0;
     for (int it = 0; it < iters; it++) {
@@ -734,7 +734,7 @@ static uint8_t foreign_code(const epi_panel_t* p) {
 }
 
 /* Random sizes (sometimes invalid), one workspace byte short and then exact, at
- * any alignment; rows of random codes, with rejected rows among them. The row
+ * any alignment. Rows of random codes, with rejected rows among them. The row
  * count must be right, and a block of one ink must come out as that ink. */
 static void fuzz_preview(int iters) {
     static uint8_t store[1 << 16];
@@ -844,7 +844,7 @@ static void fuzz_preview(int iters) {
 }
 
 /* Random widths and codes in an exactly sized row: the codes must unpack again, a
- * partial byte must carry the lightest ink's code, and a panel with a code too
+ * partial byte must be padded with the lightest ink's code, and a panel with a code too
  * wide for the format must be refused. */
 static void fuzz_pack(int iters) {
     static uint8_t store[1 << 16];
@@ -877,7 +877,7 @@ static void fuzz_pack(int iters) {
                 const unsigned code = (out[x / per] >> (8u - bits - (x % per) * bits)) & mask;
                 CHECK(code == in[x], "code %u at x=%u unpacked as %u", (unsigned)in[x], (unsigned)x, code);
             }
-            /* EL133UF1's white is code 1; a grey panel lists its levels darkest first. */
+            /* EL133UF1's white is code 1. A grey panel lists its levels darkest first. */
             const unsigned pad = p == &epi_panel_el133uf1 ? 1u : p->inks[p->ink_count - 1].code;
             for (uint32_t x = w; x % per != 0; x++) {
                 const unsigned code = (out[x / per] >> (8u - bits - (x % per) * bits)) & mask;
@@ -998,7 +998,7 @@ static size_t rand_inks(epi_ink_t* inks) {
 }
 
 /* Checks what the progress callback is promised: done rises by 1 from 1, total is
- * constant, the ctx is the one given; returns false at cancel_at (0: never). */
+ * constant, the ctx is the one given. Returns false at cancel_at (0: never). */
 typedef struct {
     unsigned calls;
     unsigned total;
@@ -1015,7 +1015,7 @@ static bool check_progress(void* ctx, unsigned done, unsigned total) {
 }
 
 /* Converts a small image on the colour panel p with a random intent (sometimes
- * the default), by the chosen pop; every code must be an ink. Rows of random
+ * the default), by the chosen pop. Every code must be an ink. Rows of random
  * modes, or only greys and near-neutrals. Returns the rows emitted. */
 static long convert_small(const epi_panel_t* p, bool undithered, bool neutral, int it) {
     long rows = 0;
@@ -1188,9 +1188,9 @@ static void rsrc_axis(uint32_t side, float* pos, float* len) {
 }
 
 /* Source rectangles set directly, valid or not, on small sources (sometimes
- * one up to 65535 wide, or 65535×65535 on a 65535-wide canvas). A rectangle that breaks the rule must give size 0 and
- * EPI_ERR_INVALID_ARG; a valid one may give size 0 only where the workspace
- * can't be addressed (a 32-bit target), and otherwise must init with exactly
+ * one up to 65535 wide, or 65535×65535 on a 65535-wide canvas). A rectangle that breaks the rule must return size 0 and
+ * EPI_ERR_INVALID_ARG. A valid one may return size 0 only where the workspace
+ * can't be addressed (a 32-bit target). Otherwise it must init with exactly
  * that size and emit every row. */
 static void fuzz_rects(int iters) {
     long ok = 0, invalid = 0, unaddressable = 0, init_only = 0, skipped = 0, rows = 0;
@@ -1396,7 +1396,7 @@ static bool field_rule(const epi_cast_field_t* f) {
 #define FIELD_MAX_COUNT 6
 
 /* No field, or one of 2 to FIELD_MAX_COUNT nodes per axis anywhere in the int8
- * origins' reach, offsets mostly at ±30 or inside; sometimes a count, the L*
+ * origins' reach, offsets mostly at ±30 or inside. Sometimes a count, the L*
  * origin or one offset out of range, or NULL offsets. */
 static const epi_cast_field_t* rand_field(epi_cast_field_t* f, int16_t* offsets) {
     if (ru(3) == 0) {

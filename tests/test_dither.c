@@ -195,7 +195,7 @@ static void model_taps(int32_t* cur, int32_t* nxt, int step, int x, int d, int32
 
 /*
  * Row after row, the error row against a model of two full rows with padding,
- * replayed from the indices chosen: the cells hold exactly the row below,
+ * replayed from the indices chosen. The cells store exactly the row below,
  * with nothing left of earlier rows, and the padding is zero after every row.
  */
 void test_dither_error_row_model(void) {
@@ -270,7 +270,7 @@ void test_dither_grey_error_row_model(void) {
     }
 }
 
-/* Damping: no cut for a white target; the full .05 for a dark chromatic one. */
+/* Damping: no cut for a white target, and the full .05 for a dark chromatic one. */
 void test_dither_damp(void) {
     const epi_colour_tables_t* tb = tables();
     int32_t kl, kc;
@@ -315,7 +315,7 @@ void test_dither_inks_small(void) {
     TEST_ASSERT_GREATER_THAN_INT(0, colour);
 }
 
-/* Widths 1 and 2: every tap but "below" may fall outside; no overrun. */
+/* Widths 1 and 2: every tap but "below" may fall outside, and nothing overruns. */
 void test_dither_narrow(void) {
     const epi_colour_tables_t* tb = tables();
     for (uint16_t w = 1; w <= 2; w++) {

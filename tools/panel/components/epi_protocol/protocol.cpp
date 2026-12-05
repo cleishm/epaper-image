@@ -1,4 +1,4 @@
-// Panel viewer wire protocol; see include/epi/protocol.hpp.
+// Panel viewer wire protocol. See include/epi/protocol.hpp.
 
 #include <algorithm>
 #include <cstdarg>
@@ -26,7 +26,7 @@ uint32_t le32(const uint8_t* p) {
     return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
 }
 
-// Reads n bytes, giving up once timeout ticks have passed since start.
+// Reads n bytes, stopping once timeout ticks have passed since start.
 bool read_by(uint8_t* dst, size_t n, TickType_t start, TickType_t timeout) {
     size_t got = 0;
     while (got < n) {

@@ -1,10 +1,10 @@
 # Adding a panel
 
 The library models a panel as inks mixed by area, so other ink-palette panels
-work as data. Kaleido and other colour-filter panels need a different output
-model and aren't supported.
+can be added as data. Kaleido and other colour-filter panels need a different
+output model and aren't supported.
 
-To support a new panel, you measure the colours it really shows and give them
+To support a new panel, you measure the colours it really shows and pass them
 to the library as a calibration. How you do that depends on the panel:
 
 | Panel | Route | Library changes |
@@ -57,14 +57,15 @@ measuring tool, but this is the method they used:
 1. **Show a chart.** Use solid patches of each ink or level, with the lightest
    level around the chart as a brightness reference. Show each patch inside a
    ring of the darkest level and again inside a ring of the lightest, because
-   neighbouring areas change the reading: the EL133UF1's black read 0.06 of
-   white beside white, and 0.11 in a dark ramp. For grey levels, use a panel that
-   has not held one image for a long time, because ghosting shifts the levels.
+   neighbouring areas change the reading. For example, the EL133UF1's black read
+   0.06 of white beside white, and 0.11 in a dark ramp. For grey levels, use a
+   panel that has not shown one image for a long time, because ghosting shifts
+   the levels.
 2. **Take the photos.** Take at least 3 raw photos in daylight, with a dark or
    neutral background behind the panel. Bright surroundings raise the black
    reading.
 3. **Correct for uneven light.** Fit a smooth brightness field to the surrounding
-   area and divide it out, then convert camera RGB to XYZ with the raw file's
+   area and divide it out. Then convert camera RGB to XYZ with the raw file's
    colour matrix.
 4. **Average the patches.** Average the pixels of each patch, staying a few
    pixels away from any other colour, then average the patches for each ink.
@@ -159,7 +160,7 @@ from `tools/panelgen`, using its `.venv/bin/python`.
    }
    ```
 
-   `perceived` holds the measured colours, darkest first. `date` and `waveform`
+   `perceived` stores the measured colours, darkest first. `date` and `waveform`
    are required, and are recorded in the generated file.
 2. **Define the panel.** Add a `GreyPanel` to `GREY_PANELS` in
    `panelgen/panels.py`, with `levels` set to the JSON's repo-relative path. See
@@ -175,8 +176,9 @@ regenerate.
 
 ## Colour panel at runtime
 
-This needs no generated code. Pass the inks, in the order the panel should match
-them because ties go to the earlier ink, to `epi_colour_panel_init`:
+This needs no generated code. Pass the inks to `epi_colour_panel_init`. List
+them in the order the panel should match them, because ties go to the earlier
+ink:
 
 ```c
 #include <stdio.h>
@@ -225,12 +227,13 @@ lies inside the convex hull of the inks. On a chip without a double-precision FP
 that blocks for seconds (about 6 s on a 240 MHz ESP32-S3), so call it once at
 startup, or generate a built-in panel instead.
 
-For a target where the block matters, set `progress` in the config. Init calls it
-regularly, with how much is done and the total, and returns `EPI_ERR_CANCELLED` if
-it returns false. It must not touch the storage or change the config. On ESP-IDF,
-`vTaskDelay(1)` in it lets the idle task run and so feeds the idle task watchdog,
-while `taskYIELD()` won't let a lower-priority idle task run. A delay on each call
-costs a tick each time, so the callback may delay only every Nth call.
+If blocking matters on your target, set `progress` in the config. Init calls it
+regularly with the amount done and the total. If the callback returns false,
+init returns `EPI_ERR_CANCELLED`. The callback must not touch the storage or
+change the config. On ESP-IDF, calling `vTaskDelay(1)` in the callback lets the
+idle task run, which feeds the idle task watchdog. `taskYIELD()` doesn't let a
+lower-priority idle task run. Each delay costs one tick, so the callback may
+delay on only every Nth call.
 `esp_task_wdt_reset()` is the alternative for a task subscribed to the watchdog.
 
 ```c
@@ -245,15 +248,15 @@ static bool yield_to_idle(void* ctx, unsigned done, unsigned total) {
 /* ... .progress = yield_to_idle, in the config */
 ```
 
-`epi_colour_panel_size` looks only at the config's structure; the inks are
-checked by `epi_colour_panel_init`, against the [limits](#limits-on-colour-inks).
-When it rejects the config or the inks it also gives a short English reason, for
-logs and people; don't compare or parse it.
+`epi_colour_panel_size` checks only the config's structure. The inks are checked
+by `epi_colour_panel_init`, against the [limits](#limits-on-colour-inks). When
+init rejects the config or the inks, it also returns a short English reason. The
+reason is for logs and people, so don't compare or parse it.
 
 ## Built-in colour panel
 
-This runs the derivation of `epi_colour_panel_init` when you generate the panel, and
-stores the tables as constants in the library. Set up panelgen's Python environment
+This runs the same derivation as `epi_colour_panel_init`, but when you generate
+the panel. It stores the tables as constants in the library. Set up panelgen's Python environment
 first, as described in
 [tools/panelgen/README.md](https://github.com/cleishm/epaper-image/blob/main/tools/panelgen/README.md).
 You also need a C compiler: `$CC`, or else `cc`. The commands below run from
@@ -272,8 +275,8 @@ You also need a C compiler: `$CC`, or else `cc`. The commands below run from
    - the presets, default first
 3. **Generate the tables.** Run `python -m panelgen`. This writes
    `src/panels/<ident>.c`, with `epi_panel_<ident>`, and prints a summary of the
-   tables. Inks outside the [limits](#limits-on-colour-inks) stop it with the
-   reason.
+   tables. If an ink is outside the [limits](#limits-on-colour-inks), it stops
+   and reports the reason.
 4. **Finish the library changes**, as described in
    [Add it to the library](#add-it-to-the-library).
 
@@ -289,8 +292,8 @@ the same checks, reject them, with a reason:
 - The neutral range's darkest L\* must be at least 0 and below 66.29.
 - The ink with the largest measured Y is the white ink, and its nominal Y must
   not be below any other ink's. Likewise the ink with the smallest measured Y is the
-  black ink, and its nominal Y must not be above any other ink's. All nominal colours
-  zero, or all equal, skip both.
+  black ink, and its nominal Y must not be above any other ink's. If all nominal
+  colours are zero, or all are equal, both of these nominal checks are skipped.
 - The black ink's Y must be at least 0 and below the white ink's, and the white
   ink's X, Y and Z must each be above 0.008 (Y = 1 is diffuse white). None of the
   white ink's red, green and blue may be 0.
@@ -298,8 +301,8 @@ the same checks, reject them, with a reason:
 - The L\* of each hue's most saturated colour must be at least 0.5 inside the
   neutral range. A strongly tinted black can break this, because the hues
   towards it then peak at the very bottom of the range.
-- The detail sigma must be above 0 and give a blur radius (3 times sigma, rounded
-  up) of at most 32 pixels: at most 10.5.
+- The detail sigma must be above 0 and produce a blur radius (3 times sigma, rounded
+  up) of at most 32 pixels. So the sigma must be at most 10.5.
 
 ## Add it to the library
 

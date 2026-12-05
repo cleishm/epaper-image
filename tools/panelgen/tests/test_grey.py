@@ -222,7 +222,7 @@ def _cases_header(levels_path) -> str:
 
 
 def _gate(tmp_path, libobjs, levels_path, allow_placeholder, tamper=None):
-    """Generate, compile with the library and run grey_equiv; returns (rc, stdout)."""
+    """Generate, compile with the library and run grey_equiv. Returns (rc, stdout)."""
     root = tmp_path / "root"
     args = ["gdey075t7", "--levels", levels_path, "--root", root] + (["--allow-placeholder"] if allow_placeholder else [])
     r = panelgen(*args)

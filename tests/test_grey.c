@@ -3,7 +3,7 @@
  * constructor (src/epi_grey_panel.c), the grey intent rows, the grey
  * ditherer and the converter on grey panels, plus regression goldens.
  *
- * The test panels are plausible measured ramps, not calibrations; the shipped
+ * The test panels are plausible measured ramps, not calibrations. The shipped
  * GDEY075T7 panels are the measured ones.
  */
 #include "epaper_image.h"
@@ -505,7 +505,7 @@ void test_grey_intent(void) {
     TEST_ASSERT_EQUAL_INT32_ARRAY(ya, yb, W);
 }
 
-/* Grey: the lift is in the tone curve; the stored L*src doesn't move. */
+/* Grey: the lift is in the tone curve. The stored L*src does not change. */
 void test_grey_lift(void) {
     const epi_panel_t* p = panel4();
     epi_intent_t off = *p->presets[0].intent;
@@ -555,7 +555,7 @@ static double toe_real(double c) {
 
 /* toe_q16 over every c in [0, 2^16]: 0 below D, the identity from C0,
  * monotone non-decreasing, continuous at D and C0 (to 1 LSB), never above
- * c, within 1 LSB of the real toe; the mirrored map is monotone across ½
+ * c, within 1 LSB of the real toe. The mirrored map is monotone across ½
  * and symmetric, m(c) + m(1 − c) = 1. */
 void test_grey_toe_q16(void) {
     const int32_t D = 1966, C0 = 7209; /* round(.03·2^16), round(.11·2^16) */
@@ -587,8 +587,8 @@ void test_grey_toe_q16(void) {
     TEST_ASSERT_TRUE(epi_dither_grey_toe_q16(D + 1) <= 1);
 }
 
-/* The toe on one set of tables, every t in [−3000, 70000]: the ditherer's
- * fast path equals the full formula; t′ is t outside [y_0, y_last), the
+/* The toe on one set of tables, every t in [−3000, 70000]. The ditherer's
+ * fast path equals the full formula. t′ is t outside [y_0, y_last), the
  * gap's own end at the gap's ends, inside the gap, monotone in t, and
  * within 2 LSB of the real toe of the real coverage (c is rounded to Q16,
  * the toe's slope reaches about 1.35, and t′ is rounded). Returns the number of
@@ -1011,8 +1011,8 @@ void test_grey_converter_colour_luminance(void) {
 }
 
 /* Packed rows (2 levels → 1 bpp, 4 → 2 bpp, 16 → 4 bpp) equal the codes packed
- * MSB first, padded with the lightest level's code; previews use the measured
- * and nominal colours; code ranges are checked. */
+ * MSB first, padded with the lightest level's code. Previews use the measured
+ * and nominal colours. Code ranges are checked. */
 void test_grey_converter_formats(void) {
     /* 4 levels with reversed codes, so code ≠ index and the pad is code 0. */
     static epi_ink_t rev4[4];

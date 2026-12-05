@@ -304,7 +304,7 @@ static int parse_args(int argc, char** argv, options_t* o) {
             continue;
         }
 
-        /* Everything else takes a value. */
+        /* Everything else needs a value. */
         if (i + 1 == argc) {
             return fail("%s needs a value", a);
         }
@@ -431,9 +431,10 @@ typedef struct {
 
 /*
  * Resample the image to a w x h cell and convert it once per intent. Each
- * source row is pushed into the resampler; each row it releases is pushed
- * into every converter; each row a converter releases (one ink code per
- * pixel) lands in that intent's cell: out[k], rows `stride` bytes apart.
+ * source row is pushed into the resampler. Each row popped from the resampler
+ * is pushed into every converter. Each row popped from a converter
+ * (one ink code per pixel) is stored in that intent's cell, out[k], with rows
+ * `stride` bytes apart.
  */
 static int render(
     const image_t* img,
@@ -452,7 +453,7 @@ static int render(
     uint16_t done[MAX_CELLS] = {0};
     epi_rgb_t* row = malloc(w * sizeof *row);
 
-    /* The resampler: which part of the source lands where on the cell. */
+    /* The resampler: which part of the source goes where on the cell. */
     epi_resampler_config_t rcfg = {0};
     rcfg.src_width = img->width;
     rcfg.src_height = img->height;
@@ -472,8 +473,8 @@ static int render(
         goto out;
     }
     /*
-     * The library never allocates: the caller sizes and owns each workspace.
-     * (A size of 0 means an invalid config; init then says why.)
+     * The library never allocates. The caller sizes and owns each workspace.
+     * (A size of 0 means an invalid config, and init then says why.)
      */
     const size_t rs_size = epi_resampler_workspace_size(&rcfg);
     rs_mem = malloc(rs_size ? rs_size : 1);
@@ -862,7 +863,7 @@ int main(int argc, char** argv) {
     } else {
         /*
          * Cells A B / C D fill the frame. The image is resampled once, to
-         * cell size; each config's converter gets the same rows.
+         * cell size. Each config's converter receives the same rows.
          */
         const uint16_t cw = (uint16_t)(vw / 2), ch = (uint16_t)(vh / 2);
         uint8_t* out[MAX_CELLS];

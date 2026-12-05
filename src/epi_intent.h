@@ -1,8 +1,8 @@
 /*
- * Rendering intent, stages S1–S6 of docs/design.md, "Rendering intent" (colour panels):
- * source sRGB8 → in-hull target in linear sRGB of the measured inks; and
- * the grey pipeline (docs/design.md, "Grey panels"): source sRGB8 → target Y relative to the
- * lightest level.
+ * Rendering intent, stages S1–S6 of docs/design.md, "Rendering intent" (colour panels).
+ * It maps source sRGB8 to an in-hull target in linear sRGB of the measured inks.
+ * It also has the grey pipeline (docs/design.md, "Grey panels"), which maps source
+ * sRGB8 to a target Y relative to the lightest level.
  *
  * Row-oriented. The converter owns the row rings and calls, per row:
  *   epi_intent_lstar_row  (S1: L*src, the blur input)
@@ -21,7 +21,7 @@
 #define EPI_TONE_TABLE_LEN 401
 
 /* Plain struct of fixed size, so the converter can embed it in its
- * workspace. Holds no pointers except to the (const) panel tables. */
+ * workspace. It stores no pointers except to the (const) panel tables. */
 typedef struct {
     const epi_panel_tables_t* tables;
     int32_t tone_t_q8[EPI_TONE_TABLE_LEN];     /* T(base), L* Q8 */
@@ -39,8 +39,8 @@ typedef struct {
 
 /* Validates the intent (ranges per include/epaper_image.h) and builds the
  * tables, deterministically (design.md "Fixed-point arithmetic and
- * determinism"). Pointers non-NULL; panel tables already validated
- * (tables_valid, epi_converter.c). */
+ * determinism"). Pointers must not be NULL. The panel tables must already be
+ * validated (tables_valid, epi_converter.c). */
 epi_err_t epi_intent_init(epi_intent_ctx_t* ctx, const epi_panel_tables_t* tables, const epi_intent_t* intent);
 
 /* S1: L*src (Q8) of each pixel. */
@@ -50,13 +50,13 @@ void epi_intent_lstar_row(const epi_rgb_t* src, int16_t* lstar_q8, uint16_t widt
 void epi_blur_h(const epi_panel_tables_t* tables, const int16_t* in_q8, int16_t* out_q8, uint16_t width);
 
 /* S2 vertical pass: rows[0..2r] are the horizontally blurred rows y−r..y+r
- * (the caller replicates edge rows by repeating pointers); out is base(y). */
+ * (the caller replicates edge rows by repeating pointers). out is base(y). */
 void epi_blur_v(const epi_panel_tables_t* tables, const int16_t* const* rows, int16_t* out_q8, uint16_t width);
 
-/* Reuse within a row (design.md "The integer hot path"): S1's results for
- * recent source colours, and the targets of recent colours after S4, each
- * direct-mapped by a hash of its key. Plain struct of fixed size, so the
- * converter can carve it from its workspace; epi_intent_row clears it at the
+/* Reuse within a row (design.md "The integer hot path"). It stores S1's results
+ * for recent source colours, and the targets of recent colours after S4. Each
+ * is direct-mapped by a hash of its key. It is a plain struct of fixed size, so
+ * the converter can place it in its workspace. epi_intent_row clears it at the
  * start of each row, so it needs no initialisation. */
 #define EPI_INTENT_S1_BITS 6
 #define EPI_INTENT_S4_BITS 4
@@ -103,12 +103,13 @@ void epi_intent_grey_row(
 );
 
 /* L*(y) of a relative luminance y (Q16), in Q8, rounded (deterministic
- * double, design.md "Fixed-point arithmetic and determinism"): a grey panel's L*min from level_y[0]. */
+ * double, design.md "Fixed-point arithmetic and determinism"). It computes a grey panel's L*min from
+ * level_y[0]. */
 int32_t epi_grey_lstar_q8(int32_t y_q16);
 
-/* Whether the midtone curve has a monotone knee for L*min in Q8:
- * the knee is 60 up to L*min ≈ 39.77 and moves up beyond that; false once
- * it would reach 100 (L*min ≥ 66.29). */
+/* Whether the midtone curve has a monotone knee for L*min in Q8.
+ * The knee is 60 up to L*min ≈ 39.77 and moves up beyond that. Returns false
+ * once it would reach 100 (L*min ≥ 66.29). */
 int epi_midtone_monotone(int32_t lstar_min_q8);
 
 /* CIELAB f and f⁻¹ in deterministic double, for init-time code. */

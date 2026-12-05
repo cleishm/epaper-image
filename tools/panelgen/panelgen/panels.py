@@ -1,8 +1,8 @@
 """Panel definitions: what panelgen needs beyond the ink table.
 
-The measured ink colours are NOT repeated here: they come from the ink
+The measured ink colours are NOT repeated here. They come from the ink
 table named by `table` (palette.py), in its ink index
-order. This file adds what the ink table does not carry: panel codes, native
+order. This file adds what the ink table does not include: panel codes, native
 size, sigma, the preset list, the neutral-cast JSON and the cast-field JSON
 (docs/design.md, "Panel tables").
 """
@@ -70,9 +70,9 @@ PANELS = {p.ident: p for p in (EL133UF1,)}
 
 # -- grey glass --------------------------------------------------------------------
 #
-# A grey calibration's levels are not in palette.py: they come from a
+# A grey calibration's levels are not in palette.py. They come from a
 # measured levels JSON (panelgen/grey.py), passed with --levels. One
-# GreyPanel is one glass and one generated file, holding a calibration per
+# GreyPanel is one glass and one generated file, with one calibration per
 # mode (epi_panel_<ident>_<mode>, design.md "Grey panels"). Its presets are
 # the library's epi_grey_presets (src/epi_grey_presets.c).
 

@@ -1,10 +1,10 @@
 /*
  * Colour panels from measured inks (docs/design.md, "Colour panels from inks").
  *
- * Everything is derived at init, deterministically (design.md "Fixed-point
- * arithmetic and determinism"): in double with + − × ÷ plus the library's
- * epi_cbrt_d, epi_sqrt_d, epi_sin_d and epi_exp_d (no libm), each value rounded
- * once to its integer format. tools/panelgen builds the const colour panels by
+ * Init computes everything, deterministically (design.md "Fixed-point
+ * arithmetic and determinism"). It works in double with + − × ÷ and the
+ * library's epi_cbrt_d, epi_sqrt_d, epi_sin_d and epi_exp_d (no libm). Each
+ * value is rounded once to its integer format. tools/panelgen builds the const colour panels by
  * running this derivation, so a panel from either is the same panel.
  */
 #include "epaper_image.h"
@@ -33,7 +33,7 @@ const epi_preset_t epi_colour_presets[EPI_COLOUR_PRESET_COUNT] = {
     {"Bright", &colour_intent_bright},
 };
 
-/* What the caller's storage holds (placed at its first aligned address). */
+/* The contents of the caller's storage (placed at its first aligned address). */
 typedef struct {
     epi_panel_t panel;
     epi_colour_tables_t tables;
@@ -177,7 +177,7 @@ static void ink_linear(const epi_ink_t* ink, double lin[3]) {
     lin[2] = srgb_lin(ink->measured.b);
 }
 
-/* Y of an ink's nominal colour, as inks_hull takes Y of the measured one. */
+/* Y of an ink's nominal colour, as inks_hull computes Y of the measured one. */
 static double nominal_y(const epi_ink_t* ink) {
     const double lin[3] = {srgb_lin(ink->nominal.r), srgb_lin(ink->nominal.g), srgb_lin(ink->nominal.b)};
     double xyz[3];
@@ -187,10 +187,10 @@ static double nominal_y(const epi_ink_t* ink) {
 
 /*
  * The convex hull of the inks' XYZ: a triple of inks, in lexicographic order, is a
- * face if all the other inks lie on one side of its plane. That order is the
+ * face if all the other inks are on one side of its plane. That order is the
  * canonical order of the faces, and the duplicate test merges the triples of a
- * face with more than three inks. 16 inks make at most 28 faces, but the tolerances
- * can keep slightly different planes of a nearly flat face, hence the check.
+ * face with more than three inks. 16 inks make at most 28 faces. But the tolerances
+ * can keep slightly different planes of a nearly flat face, so the count is checked.
  */
 static epi_err_t hull_build(double xyz[][3], size_t n, hull_t* h, const char** why) {
     h->count = 0;
@@ -272,9 +272,9 @@ static void hull_quantise(const hull_t* h, double xyz[][3], size_t n, epi_colour
 /*
  * M_adapt = diag(k)·A·M_srgb, with A the Bradford matrix from D65 to the white
  * ink's chromaticity and k the black-point scale, and M_bpc = (W_y − B_y)·M_srgb.
- * Source white must land exactly on the white ink, and rounding entry by entry
- * can miss a row's sum by an LSB, which would put white just outside the hull's
- * white vertex: each row's residual goes on its largest-magnitude entry.
+ * Source white must map exactly to the white ink. Rounding entry by entry can
+ * miss a row's sum by an LSB, which would put white just outside the hull's
+ * white vertex. So each row's residual is added to its largest-magnitude entry.
  *
  * Every entry fits Q16 for any inks. XYZ is M_srgb times a non-negative colour, so
  * X/Y is in [0.5, 2.5] and Z/Y in [0.09, 13.2]. Those keep |adapt_lin| under 12 and
@@ -310,9 +310,9 @@ static void adaptation_matrices(const double w[3], const double b[3], epi_colour
 
 /*
  * L*min and L*max: the ends of the segment of the neutral axis, the ray
- * Y·W/W_y, inside the hull. Shrunk a hair so that they test inside. W is on the
- * ray and no ink is above it in Y, so the segment ends at W_y at most, which keeps
- * L*max below 100. The ray lies in the plane of a face through a neutral black and
+ * Y·W/W_y, inside the hull. They are shrunk slightly so that they test inside. W
+ * is on the ray and no ink is above it in Y, so the segment ends at W_y at most,
+ * which keeps L*max below 100. The ray is in the plane of a face through a neutral black and
  * white, where k and d are both rounding noise, so such a face bounds nothing.
  */
 static bool neutral_lstar(const hull_t* h, const double w[3], double* lmin, double* lmax) {
@@ -338,8 +338,8 @@ static bool neutral_lstar(const hull_t* h, const double w[3], double* lmin, doub
     return true;
 }
 
-/* Tests the faces cyclically from *hint and leaves in *hint the face that
- * rejected the point, like hull_inside (src/epi_intent.c): the result is the AND
+/* Tests the faces cyclically from *hint and stores in *hint the face that
+ * rejected the point, like hull_inside (src/epi_intent.c). The result is the AND
  * of every face test, whatever the order. */
 static inline bool hull_contains(const hull_t* h, double x, double y, double z, unsigned* hint) {
     unsigned f = *hint;
@@ -354,12 +354,12 @@ static inline bool hull_contains(const hull_t* h, double x, double y, double z, 
 }
 
 /*
- * The in-hull chroma limit at (L*, hue), as a fraction of the probe's chroma:
- * bisects a probe at constant L* and hue, keeping the inside end; negative if the
- * probe itself isn't outside the hull. fx = fy + s·dfx, fz = fy − s·dfz, where
- * dfx = C·cos(h)/500 and dfz = C·sin(h)/200 for the probe's C.
+ * The in-hull chroma limit at (L*, hue), as a fraction of the probe's chroma.
+ * It bisects a probe at constant L* and hue, keeping the inside end. It returns a
+ * negative value if the probe itself isn't outside the hull. fx = fy + s·dfx,
+ * fz = fy − s·dfz, where dfx = C·cos(h)/500 and dfz = C·sin(h)/200 for the probe's C.
  *
- * The result stays below hi, so the search gives up with 0 once hi falls to
+ * The result stays below hi, so the search stops and returns 0 once hi falls to
  * at_least, the smallest limit the caller can use. Testing at_least directly would
  * skip midpoints and could change the result: near a cusp a ray can leave the hull
  * and come back, and the result is wherever these midpoints lead.
@@ -391,13 +391,13 @@ static double coarse_l(double lmin, double lmax, double step, int i) {
 }
 
 /*
- * For each integer hue, the L* of maximum in-hull chroma: 64 samples over the
- * neutral interval, then 4 refinement passes of 17 samples spanning the best
- * sample's neighbours, each narrowing the step by 8 (the ridge has a kink at the
- * cusp), the first maximum winning. A pass starts from a sample whose limit is
- * known, so that max_chroma can give up on the others: the previous pass's best,
- * its centre, or else the sample that won the previous hue's first pass. A panel
- * that fails stops at the first bad hue.
+ * For each integer hue, the L* of maximum in-hull chroma. The search uses 64
+ * samples over the neutral interval, then 4 refinement passes of 17 samples that
+ * span the best sample's neighbours. Each pass narrows the step by 8 (the ridge has
+ * a kink at the cusp). The first maximum wins. A pass starts from a sample whose
+ * limit is known, so that max_chroma can stop early on the others. That sample is
+ * the previous pass's best, its centre, or else the sample that won the previous
+ * hue's first pass. A panel that fails stops at the first bad hue.
  */
 static epi_err_t cusp_table(
     const hull_t* h,
@@ -642,8 +642,8 @@ static epi_err_t epi_colour_tables_derive(
     return cusp_table(&h, w, lmin, lmax, t, why, progress, progress_ctx);
 }
 
-/* The structure of cfg; epi_colour_tables_derive judges the inks themselves.
- * NULL when valid, else why not. */
+/* Checks the structure of cfg. epi_colour_tables_derive checks the inks
+ * themselves. Returns NULL when valid, else the reason. */
 static const char* valid_config(const epi_colour_panel_config_t* cfg) {
     if (cfg == NULL) {
         return "config is NULL";
@@ -727,8 +727,8 @@ epi_err_t epi_colour_panel_init(
         return EPI_ERR_WORKSPACE_TOO_SMALL;
     }
     colour_storage_t* s = epi_align_ptr(storage, COLOUR_ALIGN);
-    /* cfg->inks may alias this storage (re-init from the panel's own inks):
-     * take the inks before the memset. */
+    /* cfg->inks may alias this storage (re-init from the panel's own inks),
+     * so copy the inks before the memset. */
     const size_t n = cfg->ink_count;
     epi_ink_t inks[EPI_MAX_INKS];
     memcpy(inks, cfg->inks, n * sizeof inks[0]);
