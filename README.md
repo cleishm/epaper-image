@@ -335,7 +335,8 @@ rows with nothing to clean up. Check a deadline or feed a watchdog there.
   for the panel. Options set the panel (`--panel`, `--list-panels`), a preset
   or individual intent values (`--preset`, `--tone`, `--detail`, `--adapt`,
   `--vibrance`, `--veil`, `--lift`), the layout (`--cover` or `--fit` with
-  `--background`), and the resampling filter and rotation. Options can also save
+  `--background`, which also shows through transparent areas), and the resampling
+  filter and rotation. Options can also save
   a preview PNG of what the panel will show (`--preview`, `--nominal`), at a
   fraction of the shown size with `--preview-scale`. `--compare` puts two to
   four versions into labelled cells of one frame for blind comparison. Run

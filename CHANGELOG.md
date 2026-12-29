@@ -44,6 +44,11 @@ new member.
 - The colour converter's workspace holds the kept L\*src rows and about 2 KB of
   per-row colour caches (see **Memory** above).
 
+### Fixed
+
+- `convert` shows `--background` through the transparent areas of an image. It
+  showed the colour stored under them, often black.
+
 ## v0.7.0
 
 Adds the cast field, a per-panel correction of the colour shift that dithered

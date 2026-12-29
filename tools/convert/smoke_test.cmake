@@ -57,6 +57,23 @@ function(check_same a b)
 endfunction()
 
 run(--list-panels)
+
+# Check that the frame of a testdata image starts with the given packed codes.
+function(check_start image background want)
+    run(--background ${background} ${CMAKE_CURRENT_LIST_DIR}/testdata/${image} ${WORK}/alpha.bin)
+    file(READ ${WORK}/alpha.bin got LIMIT 4 HEX)
+    if(NOT got STREQUAL want)
+        message(FATAL_ERROR "${image} on ${background}: frame starts ${got}, want ${want}")
+    endif()
+endfunction()
+
+# A transparent area shows the background, not the colour stored under it (black
+# here): white (code 1) by default and black (code 0) on black.
+check_start(transparent.png 255,255,255 11111111)
+check_start(transparent.png 0,0,0 00000000)
+# A black TGA whose fourth byte is unused, and 0, is opaque.
+check_start(unused_alpha.tga 255,255,255 00000000)
+
 foreach(spec "el133uf1;960000;1200;1600;300;400;360;480"
              "gdey075t7-mono;48000;800;480;200;120;240;144"
              "gdey075t7-grey4;96000;800;480;200;120;240;144")
