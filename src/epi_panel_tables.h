@@ -4,7 +4,7 @@
  * (epi_colour_panel_init, epi_grey_panel_init).
  *
  * Fixed-point formats (Qn = n fractional bits). Every conversion from real
- * values rounds half away from zero (epi_round_shift, src/epi_math.h).
+ * values rounds half away from zero.
  */
 #ifndef EPI_PANEL_TABLES_H
 #define EPI_PANEL_TABLES_H

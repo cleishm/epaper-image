@@ -596,23 +596,23 @@ void test_converter_drain_violation(void) {
 #define GOLDEN_H 119
 static const uint64_t goldens[4][4] = {
     /* gradient */
-    {UINT64_C(0xe1a8c0040df54013),
-     UINT64_C(0x1de09a58146001b6),
-     UINT64_C(0xa6c23cc9c32c329e),
-     UINT64_C(0x961326d8b7215c55)},
+    {UINT64_C(0xbc442a2470b1951c),
+     UINT64_C(0xc305c33bacc3ab46),
+     UINT64_C(0xe359398ed28625c1),
+     UINT64_C(0xa00146be9d8acb31)},
     /* hue ramp */
-    {UINT64_C(0x2a0e8b25d3b39898),
-     UINT64_C(0xf66276998ba0c8ce),
-     UINT64_C(0xc4eb75eae69b6a87),
-     UINT64_C(0x80f5a5ad79d33cbf)},
+    {UINT64_C(0xd9e9915c5886d731),
+     UINT64_C(0x1d83e74354981712),
+     UINT64_C(0x6c81d11b737dd986),
+     UINT64_C(0x66bf491b727c9608)},
     /* noise */
-    {UINT64_C(0x85ea669ea105907a),
-     UINT64_C(0xdcb946987c26db7b),
+    {UINT64_C(0x0f5157679f58d783),
+     UINT64_C(0xb7d1d71918c122c7),
      UINT64_C(0x070b92c56dce5e57),
-     UINT64_C(0xdeae46d12f30fe79)},
+     UINT64_C(0xd1ed696f995ece14)},
     /* page */
-    {UINT64_C(0x6b8fb336aaf4a1b4),
-     UINT64_C(0x70d8c82189cba1b5),
+    {UINT64_C(0x1d4900066174fbd1),
+     UINT64_C(0x1a5cd70b71595527),
      UINT64_C(0x3ea79ade10084607),
      UINT64_C(0xb9a413f25de60252)},
 };
@@ -622,23 +622,23 @@ static const uint64_t goldens[4][4] = {
  * leave bit for bit. */
 static const uint64_t goldens_without_calibration[4][4] = {
     /* gradient */
-    {UINT64_C(0x1e1ee32fa0c19a3b),
-     UINT64_C(0x7e3e724b8020f34e),
-     UINT64_C(0x00f153a7ac7c1952),
-     UINT64_C(0xad870aa636897740)},
+    {UINT64_C(0xdda05d36250c8e2c),
+     UINT64_C(0xb2aceef8c3c0a5d1),
+     UINT64_C(0x3e8a9b20d4ac1b9a),
+     UINT64_C(0x102134ecc871cc05)},
     /* hue ramp */
-    {UINT64_C(0xeb0ce46a46d233c0),
-     UINT64_C(0xabef27f76593e7df),
-     UINT64_C(0xbd9cfc7c45f422e5),
-     UINT64_C(0x74e548fa8e282898)},
+    {UINT64_C(0x9a72c6d8b1ce707e),
+     UINT64_C(0xaf16338ec7b0265c),
+     UINT64_C(0x37c1306fdc7a3cd5),
+     UINT64_C(0x18615121cb4e25d5)},
     /* noise */
-    {UINT64_C(0x3933c1b51b2ae1ad),
-     UINT64_C(0x3f081fc88f92034f),
-     UINT64_C(0xf88449c5d3f511ab),
-     UINT64_C(0xa0960e7f0e6d851d)},
+    {UINT64_C(0xd3dbe64b74d0cc1e),
+     UINT64_C(0x44f022be48056d44),
+     UINT64_C(0xda36dbbffeba52cd),
+     UINT64_C(0x419d3cc52d3069ab)},
     /* page */
     {UINT64_C(0xcae2b79a1fd803c9),
-     UINT64_C(0xb1dba564c2b19f18),
+     UINT64_C(0x49e9ce6c311e8b55),
      UINT64_C(0xf923f6b29d1bc6a8),
      UINT64_C(0xe844a424666ef1ca)},
 };
@@ -966,9 +966,9 @@ void test_converter_undithered_one_pop_kind(void) {
  */
 static const uint64_t undithered_goldens[3][4] = {
     /* EL133UF1: gradient, hue ramp, noise, page */
-    {UINT64_C(0x8fde444a205338e9),
-     UINT64_C(0x234106b457a7ca09),
-     UINT64_C(0x6277a591029c7ce5),
+    {UINT64_C(0x90e69253ff8a3c59),
+     UINT64_C(0x95715173564e0635),
+     UINT64_C(0x0587f488d0c9ba5b),
      UINT64_C(0x26c728eb21e768bb)},
     /* GDEY075T7 mono */
     {UINT64_C(0xb085022e56b99ed6),
@@ -977,7 +977,7 @@ static const uint64_t undithered_goldens[3][4] = {
      UINT64_C(0x06845560c3c7fd55)},
     /* GDEY075T7 grey4 */
     {UINT64_C(0x78fee5192b3e569a),
-     UINT64_C(0x82cd15627457d82c),
+     UINT64_C(0xa82dc3dfedd5ddcb),
      UINT64_C(0xf67b5082b661a916),
      UINT64_C(0xfbb28d6ebfa10d79)},
 };

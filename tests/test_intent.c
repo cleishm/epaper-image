@@ -229,7 +229,7 @@ void test_intent_blur_constant(void) {
 }
 
 /* Mirroring the input mirrors the output (symmetric kernel, symmetric
- * edge replication, rounding half away from zero). */
+ * edge replication). */
 void test_intent_blur_symmetry(void) {
     const epi_panel_tables_t* t = tables();
     const int r = t->kernel_radius;
@@ -461,7 +461,7 @@ void test_intent_lift(void) {
     }
 }
 
-/* The panel's offset at L* (Q8), interpolated as the intent does, rounding half away from zero. */
+/* The panel's offset at L* (Q8), interpolated as the intent does, rounding ties up. */
 static void neutral_offset(const epi_colour_tables_t* t, int32_t l, int32_t out[2]) {
     l = l < 0 ? 0 : (l > 100 * 256 ? 100 * 256 : l);
     const int32_t i = l >> 8, fr = l & 255;
@@ -469,7 +469,7 @@ static void neutral_offset(const epi_colour_tables_t* t, int32_t l, int32_t out[
         out[c] = t->neutral_q8[i][c];
         if (i < 100) {
             const int32_t d = (t->neutral_q8[i + 1][c] - t->neutral_q8[i][c]) * fr;
-            out[c] += d >= 0 ? (d + 128) >> 8 : -((-d + 128) >> 8);
+            out[c] += (int32_t)floor((d + 128) / 256.0);
         }
     }
 }

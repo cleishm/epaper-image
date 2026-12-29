@@ -729,7 +729,7 @@ smoothness, so the library accepts dead zones.
 ### Floyd–Steinberg, serpentine
 
 Each component of e′ is split with the Floyd–Steinberg weights. Each part is
-rounded half away from zero, and the fourth tap gets the exact remainder, so the
+rounded to nearest, ties up, and the fourth tap gets the exact remainder, so the
 parts sum to e′:
 
 ```
@@ -1155,13 +1155,15 @@ it is byte-identical on every supported target: host (x86-64 and ARM),
 ESP32 (Xtensa and RISC-V) and WASM. A preview computed in a browser therefore
 uses exactly the ink codes the device will get. This depends on three rules.
 The per-pixel code is integer-only. The init-time floating point uses only
-correctly rounded IEEE operations. Nothing depends on implementation-defined
-behaviour.
+correctly rounded IEEE operations. The one implementation-defined behaviour the
+code relies on, arithmetic right shifts of negative values, is checked at compile
+time.
 
 ### Number formats
 
-Qn means n fractional bits. Every conversion from a wider value rounds half
-away from zero (`epi_round_shift`, or a rounded division by a constant).
+Qn means n fractional bits. Every conversion from a wider value rounds to
+nearest. Ties go up in `epi_round_shift`, and away from zero in a rounded division
+by a constant.
 
 | quantity | format |
 |---|---|
@@ -1186,10 +1188,10 @@ working values well outside [0, 1].
 
 ### The integer hot path
 
-Everything that runs per pixel is integer code. Right shifts are applied
-only to unsigned values. Signed results are computed by negating an unsigned
-magnitude, so no result depends on how a compiler shifts negative numbers.
-Products are computed in int64 and narrowed once. The nonlinear functions are
+Everything that runs per pixel is integer code. Products are computed in int64
+and narrowed once, by `epi_round_shift`: add half, then an arithmetic right shift.
+A colour pixel rounds over a hundred times, so this has no branch on the sign.
+The nonlinear functions are
 integer primitives. They are inline in `src/epi_math.h`, because under an
 interpreted WebAssembly runtime a call costs about as much as a small body:
 

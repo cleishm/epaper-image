@@ -109,7 +109,8 @@ static const char USAGE[] =
     "                      override one value of the preset's intent\n"
     "  --cover             fill the panel, cropping the image (default)\n"
     "  --fit               show the whole image on the background\n"
-    "  --background R,G,B  background for --fit (default 255,255,255)\n"
+    "  --background R,G,B  shown around the image with --fit and through its\n"
+    "                      transparent areas (default 255,255,255)\n"
     "  --filter NAME       box, bilinear, bicubic or lanczos3 (default)\n"
     "  --rotate            render for the panel turned a quarter turn clockwise\n"
     "                      (landscape on the el133uf1, portrait on the gdey075t7)\n"
@@ -795,6 +796,24 @@ static uint8_t* read_file(const char* path, size_t* size) {
     return data;
 }
 
+/* Turn RGBA pixels into RGB in place, transparent ones showing the background.
+ * The mix is of sRGB values, as image viewers and browsers do it. If alpha is 0
+ * everywhere, the image is opaque: a 32-bit TGA can have an unused fourth byte,
+ * which stb_image reads as alpha. (stb_image applies this rule to BMP itself.) */
+static void flatten_alpha(uint8_t* px, size_t n, epi_rgb_t bg) {
+    const unsigned back[3] = {bg.r, bg.g, bg.b};
+    bool opaque = true;
+    for (size_t i = 0; i < n && opaque; i++) {
+        opaque = px[4 * i + 3] == 0;
+    }
+    for (size_t i = 0; i < n; i++) {
+        const unsigned a = opaque ? 255 : px[4 * i + 3];
+        for (size_t c = 0; c < 3; c++) {
+            px[3 * i + c] = (uint8_t)((px[4 * i + c] * a + back[c] * (255 - a) + 127) / 255);
+        }
+    }
+}
+
 /* ---- Main ------------------------------------------------------------- */
 
 int main(int argc, char** argv) {
@@ -820,12 +839,20 @@ int main(int argc, char** argv) {
         return fail("cannot read %s: %s", o.input, strerror(errno));
     }
     int iw = 0, ih = 0, channels = 0;
-    stbi_uc* pixels =
-        file_size > INT32_MAX ? NULL : stbi_load_from_memory(file, (int)file_size, &iw, &ih, &channels, 3);
+    /* Read as RGBA only if the file has alpha (2 channels: grey and alpha). */
+    stbi_uc* pixels = NULL;
+    bool alpha = false;
+    if (file_size <= INT32_MAX) {
+        alpha = stbi_info_from_memory(file, (int)file_size, &iw, &ih, &channels) && (channels == 2 || channels == 4);
+        pixels = stbi_load_from_memory(file, (int)file_size, &iw, &ih, &channels, alpha ? 4 : 3);
+    }
     const int orientation = exif_orientation(file, file_size);
     free(file);
     if (!pixels) {
         return fail("cannot read %s: %s", o.input, stbi_failure_reason());
+    }
+    if (alpha) {
+        flatten_alpha(pixels, (size_t)iw * (size_t)ih, o.background);
     }
     if (orientation != 1) {
         int uw, uh;

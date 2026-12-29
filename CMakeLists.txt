@@ -13,7 +13,9 @@ if(ESP_PLATFORM)
     )
     # Determinism (design.md "Fixed-point arithmetic and determinism"):
     # no FMA contraction in init-time double code.
-    target_compile_options(${COMPONENT_LIB} PRIVATE -ffp-contract=off)
+    # -O2 whatever the project's level (ESP-IDF's default is -Og): the per-pixel
+    # loops dominate a render.
+    target_compile_options(${COMPONENT_LIB} PRIVATE -ffp-contract=off -O2)
     # IDF builds gnu17, so epi_fp.h cannot rely on __STRICT_ANSI__.
     target_compile_definitions(${COMPONENT_LIB} PRIVATE EPI_FP_CONTRACT_OFF)
     return()
@@ -33,6 +35,12 @@ else()
     set(EPAPER_IMAGE_IS_TOP_LEVEL OFF)
 endif()
 
+# Without a build type, single-configuration generators compile with no
+# optimisation. A project that includes this one chooses its own.
+if(EPAPER_IMAGE_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
 option(EPAPER_IMAGE_BUILD_TESTS "Build tests" ${EPAPER_IMAGE_IS_TOP_LEVEL})
 # The convert command-line tool (tools/convert); a host tool, so off for
 # Emscripten.
@@ -45,6 +53,8 @@ option(EPAPER_IMAGE_BUILD_TOOLS "Build the convert tool" ${EPAPER_IMAGE_BUILD_TO
 # The randomised API harness (tests/fuzz.c), for sanitizer runs; needs
 # EPAPER_IMAGE_BUILD_TESTS. Not built by default or under ESP-IDF.
 option(EPAPER_IMAGE_BUILD_FUZZ "Build the randomised API harness" OFF)
+# The WebAssembly speed benchmark (tools/bench); Emscripten only.
+option(EPAPER_IMAGE_BUILD_BENCH "Build the WebAssembly benchmark" OFF)
 option(EPAPER_IMAGE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
 # Main library target (static only: nothing is exported for a shared build)
@@ -104,6 +114,12 @@ endif()
 if(EPAPER_IMAGE_BUILD_TOOLS)
     add_subdirectory(tools/convert)
 endif()
+if(EPAPER_IMAGE_BUILD_BENCH)
+    if(NOT EMSCRIPTEN)
+        message(FATAL_ERROR "EPAPER_IMAGE_BUILD_BENCH needs the Emscripten toolchain (emcmake)")
+    endif()
+    add_subdirectory(tools/bench)
+endif()
 
 # Documentation
 option(EPAPER_IMAGE_BUILD_DOCS "Build documentation" OFF)
@@ -151,10 +167,11 @@ configure_package_config_file(
     INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/epaper_image
 )
 
+# Before 1.0, a minor version can break the API.
 write_basic_package_version_file(
     ${CMAKE_CURRENT_BINARY_DIR}/epaper_imageConfigVersion.cmake
     VERSION ${PROJECT_VERSION}
-    COMPATIBILITY SameMajorVersion
+    COMPATIBILITY SameMinorVersion
 )
 
 install(FILES

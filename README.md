@@ -335,7 +335,8 @@ rows with nothing to clean up. Check a deadline or feed a watchdog there.
   for the panel. Options set the panel (`--panel`, `--list-panels`), a preset
   or individual intent values (`--preset`, `--tone`, `--detail`, `--adapt`,
   `--vibrance`, `--veil`, `--lift`), the layout (`--cover` or `--fit` with
-  `--background`), and the resampling filter and rotation. Options can also save
+  `--background`, which also shows through transparent areas), and the resampling
+  filter and rotation. Options can also save
   a preview PNG of what the panel will show (`--preview`, `--nominal`), at a
   fraction of the shown size with `--preview-scale`. `--compare` puts two to
   four versions into labelled cells of one frame for blind comparison. Run
@@ -349,6 +350,9 @@ rows with nothing to clean up. Check a deadline or feed a watchdog there.
 - `tools/panelgen` generates the tables for colour and grey panels shipped as
   const calibrations. See
   [tools/panelgen/README.md](https://github.com/cleishm/epaper-image/blob/main/tools/panelgen/README.md).
+- `tools/bench` measures the speed of WebAssembly builds, including without a JIT.
+  See
+  [tools/bench/README.md](https://github.com/cleishm/epaper-image/blob/main/tools/bench/README.md).
 
 ## Building and testing
 
@@ -360,7 +364,12 @@ CMake options:
 | `EPAPER_IMAGE_BUILD_TOOLS` | on when top level, off under Emscripten | Build `tools/convert` |
 | `EPAPER_IMAGE_WARNINGS_AS_ERRORS` | off | Treat compiler warnings in the library as errors |
 | `EPAPER_IMAGE_BUILD_FUZZ` | off | Build the randomised API test, for sanitizer runs (needs `EPAPER_IMAGE_BUILD_TESTS`) |
+| `EPAPER_IMAGE_BUILD_BENCH` | off | Build the WebAssembly benchmark, `tools/bench` (Emscripten only) |
 | `EPAPER_IMAGE_BUILD_DOCS` | off | Add a `docs` target that runs Doxygen |
+
+At top level, the build type defaults to `Release`. A project that includes the
+library sets its own: without `CMAKE_BUILD_TYPE`, CMake compiles with no
+optimisation, which is several times slower.
 
 ```bash
 cmake -B build

@@ -1,8 +1,8 @@
 /*
  * Stages S1–S6 (docs/design.md, "Rendering intent"): see epi_intent.h.
  *
- * Fixed-point formats (Qn = n fractional bits; every rounding is half away
- * from zero, via epi_round_shift or div_round_i32):
+ * Fixed-point formats (Qn = n fractional bits; every rounding is to nearest,
+ * ties up in epi_round_shift and away from zero in div_round_i32):
  *   linear light, XYZ           Q16 (products with Q16 matrices are Q32, int64)
  *   L*, a*, b*                  Q8, int32 (int16 only for L*src, base, blur rows)
  *   CIELAB ratio t = X/Xw       Q25 (forward) / Q24 (inverse)

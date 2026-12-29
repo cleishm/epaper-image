@@ -9,7 +9,10 @@ Makes conversion faster, most of all in a browser running the library as
 WebAssembly without a JIT, at the cost of a larger default workspace for colour
 panels.
 
-**Panel output:** unchanged.
+**Panel output:** dots move, but colours do not visibly change, on colour and grey
+panels. A value exactly halfway between two steps now always rounds up. In four
+photographs, about 1 in 10,000 of the target colours' channel values changed, each
+by 1 in 255.
 
 **Memory:** a colour panel's converter workspace is about a quarter larger by
 default: the EL133UF1's grows from 195 KB to 243 KB at 1200 wide, and from
@@ -20,6 +23,7 @@ to stay within about 2 KB of v0.7.0's size. Grey panels are unchanged.
 
 ### Added
 
+- `tools/bench` measures the speed of WebAssembly builds, including without a JIT.
 - `epi_config_t.low_memory` drops the L\*src rows the converter now keeps
   between push and pop, (r + 1)·width·2 bytes where r is the panel's detail
   blur radius (45,600 bytes for the EL133UF1 at 1200 wide), and computes them
@@ -32,12 +36,25 @@ new member.
 
 ### Changed
 
+- With the WebAssembly JITs off, simpler rounding makes a colour conversion take
+  about 10 to 20% less time, on top of the figure below.
 - With the WebAssembly JITs off, a colour frame takes 33 to 43% less time than
   in v0.7.0. Repeated colours reuse earlier work, the per-pixel maths is
   inlined, the blurs compute four outputs at a time and the cast field's gamut
   search stops earlier.
 - The colour converter's workspace holds the kept L\*src rows and about 2 KB of
   per-row colour caches (see **Memory** above).
+- The ESP-IDF component is always compiled with `-O2`, whatever the project's
+  optimisation level (ESP-IDF's default is `-Og`).
+- A top-level CMake build with no build type is now a `Release` build. It was
+  compiled with no optimisation.
+
+### Fixed
+
+- `find_package(epaper_image 0.x)` no longer accepts another minor version, which
+  before 1.0 can break the API.
+- `convert` shows `--background` through the transparent areas of an image. It
+  showed the colour stored under them, often black.
 
 ## v0.7.0
 
