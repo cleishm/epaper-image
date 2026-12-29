@@ -23,6 +23,7 @@ to stay within about 2 KB of v0.7.0's size. Grey panels are unchanged.
 
 ### Added
 
+- `tools/bench` measures the speed of WebAssembly builds, including without a JIT.
 - `epi_config_t.low_memory` drops the L\*src rows the converter now keeps
   between push and pop, (r + 1)·width·2 bytes where r is the panel's detail
   blur radius (45,600 bytes for the EL133UF1 at 1200 wide), and computes them

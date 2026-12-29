@@ -132,7 +132,7 @@ jobs:
         uses: mymindstorm/setup-emsdk@v16
 
       - name: Configure
-        run: emcmake cmake -B build-wasm -DEPAPER_IMAGE_BUILD_TESTS=ON -DEPAPER_IMAGE_BUILD_TOOLS=OFF -DEPAPER_IMAGE_WARNINGS_AS_ERRORS=ON -DCMAKE_BUILD_TYPE=Release
+        run: emcmake cmake -B build-wasm -DEPAPER_IMAGE_BUILD_TESTS=ON -DEPAPER_IMAGE_BUILD_TOOLS=OFF -DEPAPER_IMAGE_BUILD_BENCH=ON -DEPAPER_IMAGE_WARNINGS_AS_ERRORS=ON -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
         run: cmake --build build-wasm
@@ -141,6 +141,10 @@ jobs:
       # output is byte-identical to the native builds (design.md "Fixed-point arithmetic and determinism").
       - name: Test
         run: ctest --test-dir build-wasm --output-on-failure
+
+      # Checks only that the benchmark runs. Times on a shared runner mean little.
+      - name: Benchmark
+        run: node tools/bench/run.js build-wasm/tools/bench/epi_bench.wasm
 
   # The suite and the fuzz harness on a 32-bit target, where size_t is 32 bits,
   # under AddressSanitizer and UBSan in Node.

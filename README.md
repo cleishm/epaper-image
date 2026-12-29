@@ -350,6 +350,9 @@ rows with nothing to clean up. Check a deadline or feed a watchdog there.
 - `tools/panelgen` generates the tables for colour and grey panels shipped as
   const calibrations. See
   [tools/panelgen/README.md](https://github.com/cleishm/epaper-image/blob/main/tools/panelgen/README.md).
+- `tools/bench` measures the speed of WebAssembly builds, including without a JIT.
+  See
+  [tools/bench/README.md](https://github.com/cleishm/epaper-image/blob/main/tools/bench/README.md).
 
 ## Building and testing
 
@@ -361,6 +364,7 @@ CMake options:
 | `EPAPER_IMAGE_BUILD_TOOLS` | on when top level, off under Emscripten | Build `tools/convert` |
 | `EPAPER_IMAGE_WARNINGS_AS_ERRORS` | off | Treat compiler warnings in the library as errors |
 | `EPAPER_IMAGE_BUILD_FUZZ` | off | Build the randomised API test, for sanitizer runs (needs `EPAPER_IMAGE_BUILD_TESTS`) |
+| `EPAPER_IMAGE_BUILD_BENCH` | off | Build the WebAssembly benchmark, `tools/bench` (Emscripten only) |
 | `EPAPER_IMAGE_BUILD_DOCS` | off | Add a `docs` target that runs Doxygen |
 
 At top level, the build type defaults to `Release`. A project that includes the

@@ -53,6 +53,8 @@ option(EPAPER_IMAGE_BUILD_TOOLS "Build the convert tool" ${EPAPER_IMAGE_BUILD_TO
 # The randomised API harness (tests/fuzz.c), for sanitizer runs; needs
 # EPAPER_IMAGE_BUILD_TESTS. Not built by default or under ESP-IDF.
 option(EPAPER_IMAGE_BUILD_FUZZ "Build the randomised API harness" OFF)
+# The WebAssembly speed benchmark (tools/bench); Emscripten only.
+option(EPAPER_IMAGE_BUILD_BENCH "Build the WebAssembly benchmark" OFF)
 option(EPAPER_IMAGE_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
 # Main library target (static only: nothing is exported for a shared build)
@@ -111,6 +113,12 @@ endif()
 # Tools (never installed)
 if(EPAPER_IMAGE_BUILD_TOOLS)
     add_subdirectory(tools/convert)
+endif()
+if(EPAPER_IMAGE_BUILD_BENCH)
+    if(NOT EMSCRIPTEN)
+        message(FATAL_ERROR "EPAPER_IMAGE_BUILD_BENCH needs the Emscripten toolchain (emcmake)")
+    endif()
+    add_subdirectory(tools/bench)
 endif()
 
 # Documentation
