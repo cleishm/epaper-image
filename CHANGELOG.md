@@ -9,7 +9,10 @@ Makes conversion faster, most of all in a browser running the library as
 WebAssembly without a JIT, at the cost of a larger default workspace for colour
 panels.
 
-**Panel output:** unchanged.
+**Panel output:** dots move, but colours do not visibly change, on colour and grey
+panels. A value exactly halfway between two steps now always rounds up. In four
+photographs, about 1 in 10,000 of the target colours' channel values changed, each
+by 1 in 255.
 
 **Memory:** a colour panel's converter workspace is about a quarter larger by
 default: the EL133UF1's grows from 195 KB to 243 KB at 1200 wide, and from
@@ -32,6 +35,8 @@ new member.
 
 ### Changed
 
+- With the WebAssembly JITs off, simpler rounding makes a colour conversion take
+  about 10 to 20% less time, on top of the figure below.
 - With the WebAssembly JITs off, a colour frame takes 33 to 43% less time than
   in v0.7.0. Repeated colours reuse earlier work, the per-pixel maths is
   inlined, the blurs compute four outputs at a time and the cast field's gamut

@@ -3,17 +3,16 @@
  *
  * Every function here except the init-time ones in double (epi_cbrt_d,
  * epi_sqrt_d, epi_exp_d, epi_sin_d and epi_gaussian_kernel_q15) is integer-only, so
- * its output is bit-identical on every target (host, ESP32, WASM). Right
- * shifts are only ever applied to unsigned values. Signed results are
- * formed by negating an unsigned magnitude, so nothing depends on
- * implementation-defined behaviour. The ones in double use only
+ * its output is bit-identical on every target (host, ESP32, WASM). It relies
+ * on one implementation-defined behaviour, checked below at compile time: a
+ * right shift of a negative value is arithmetic. The ones in double use only
  * IEEE-754 correctly-rounded double + − × ÷ and exact bit manipulation.
  * So they are deterministic as long as double arithmetic is evaluated in double
  * (FLT_EVAL_METHOD 0: x86-64 SSE, ARM, Xtensa soft-float, WASM; not 32-bit
  * x87) and contraction is off (-ffp-contract=off, /fp:precise). epi_fp.h
  * turns a build that breaks either condition into a compile error.
  *
- * Qn = n fractional bits. Conversions round half away from zero.
+ * Qn = n fractional bits. Conversions by epi_round_shift round half up.
  */
 #ifndef EPI_MATH_H
 #define EPI_MATH_H
@@ -47,20 +46,17 @@
 #define EPI_Q16_ONE 65536
 #define EPI_DEG360_Q8 (360 * 256)
 
+/* Every supported compiler shifts a negative value arithmetically, which C11 leaves to the implementation. */
+_Static_assert((INT64_C(-3) >> 1) == -2 && (INT32_C(-3) >> 1) == -2, "right shifts of negative values are arithmetic");
+
 /*
- * x / 2^s rounded to nearest, ties away from zero. Defined for every int64
- * x (including INT64_MIN and INT64_MAX) and s in [1, 63]; s = 0 or s > 63
- * is undefined. Works on the unsigned magnitude, so the intermediate sum
- * (≤ 2^63 + 2^62) cannot overflow and no signed value is right-shifted.
+ * x / 2^s rounded to nearest, ties up (towards +∞), for s in [1, 62] and
+ * x + 2^(s − 1) ≤ INT64_MAX. It runs over a hundred times per colour pixel, so
+ * it has no branch on the sign: an interpreted WebAssembly runtime pays for
+ * every operation.
  */
 static inline int64_t epi_round_shift(int64_t x, unsigned s) {
-    uint64_t half = UINT64_C(1) << (s - 1);
-    if (x >= 0) {
-        return (int64_t)(((uint64_t)x + half) >> s);
-    }
-    uint64_t m = UINT64_C(0) - (uint64_t)x; /* |x|, exact for INT64_MIN */
-    uint64_t q = (m + half) >> s;           /* ≤ 2^62 + 1, fits int64 */
-    return -(int64_t)q;
+    return (x + (INT64_C(1) << (s - 1))) >> s;
 }
 
 /* a · b / 2^16, rounded as above. A Q16 factor times a Qn value is Qn. The

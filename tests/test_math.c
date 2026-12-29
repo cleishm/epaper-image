@@ -54,11 +54,13 @@ static void fail_msg(const char* fmt, long long a, long long b, long long c) {
 
 /* ---- epi_round_shift ---- */
 
+/* On the unsigned magnitude, so it shifts no negative value. A tie rounds up:
+ * away from zero for x > 0, towards it for x < 0. */
 static int64_t round_shift_oracle(int64_t x, unsigned s) {
     uint64_t m = x < 0 ? UINT64_C(0) - (uint64_t)x : (uint64_t)x;
     uint64_t q = m >> s;
-    uint64_t rem = m - (q << s);
-    if (rem >= (UINT64_C(1) << (s - 1))) {
+    uint64_t rem = m - (q << s), half = UINT64_C(1) << (s - 1);
+    if (rem > half || (rem == half && x > 0)) {
         q++;
     }
     return x < 0 ? -(int64_t)q : (int64_t)q;
@@ -66,45 +68,40 @@ static int64_t round_shift_oracle(int64_t x, unsigned s) {
 
 /* 64-bit checks use TEST_ASSERT_TRUE so they need no UNITY_SUPPORT_64 (ESP32). */
 void test_math_round_shift(void) {
-    /* Exact rational rounding for small values, against libm round(). */
+    /* Exact rational rounding for small values, against libm floor(). */
     for (int64_t x = -5000; x <= 5000; x++) {
         for (unsigned s = 1; s <= 14; s++) {
-            double exact = round((double)x / (double)(1u << s));
+            double exact = floor((double)x / (double)(1u << s) + 0.5);
             int64_t got = epi_round_shift(x, s);
             if ((double)got != exact) {
                 fail_msg("round_shift(%lld, %lld) = %lld", x, s, got);
             }
         }
     }
-    /* Ties go away from zero. */
+    /* Ties go up. */
     TEST_ASSERT_TRUE(1 == epi_round_shift(1, 1));
-    TEST_ASSERT_TRUE(-1 == epi_round_shift(-1, 1));
+    TEST_ASSERT_TRUE(0 == epi_round_shift(-1, 1));
     TEST_ASSERT_TRUE(2 == epi_round_shift(3, 1));
-    TEST_ASSERT_TRUE(-2 == epi_round_shift(-3, 1));
+    TEST_ASSERT_TRUE(-1 == epi_round_shift(-3, 1));
     TEST_ASSERT_TRUE(1 == epi_round_shift(32768, 16));
-    TEST_ASSERT_TRUE(-1 == epi_round_shift(-32768, 16));
+    TEST_ASSERT_TRUE(0 == epi_round_shift(-32768, 16));
+    TEST_ASSERT_TRUE(-1 == epi_round_shift(-32769, 16));
     TEST_ASSERT_TRUE(0 == epi_round_shift(32767, 16));
     TEST_ASSERT_TRUE(0 == epi_round_shift(-32767, 16));
     /* Limits. */
-    TEST_ASSERT_TRUE(INT64_C(1) << 62 == epi_round_shift(INT64_MAX, 1));
+    TEST_ASSERT_TRUE((INT64_C(1) << 62) - 1 == epi_round_shift(INT64_MAX - 1, 1));
     TEST_ASSERT_TRUE(-(INT64_C(1) << 62) == epi_round_shift(INT64_MIN, 1));
-    TEST_ASSERT_TRUE(1 == epi_round_shift(INT64_MAX, 63));
-    TEST_ASSERT_TRUE(-1 == epi_round_shift(INT64_MIN, 63));
-    TEST_ASSERT_TRUE(0 == epi_round_shift(INT64_MIN + 1 + (INT64_C(1) << 62), 63));
-    TEST_ASSERT_TRUE(2 == epi_round_shift(INT64_MAX, 62));
+    TEST_ASSERT_TRUE(1 == epi_round_shift(INT64_MAX - (INT64_C(1) << 61), 62));
     TEST_ASSERT_TRUE(-2 == epi_round_shift(INT64_MIN, 62));
-    TEST_ASSERT_TRUE(0 == epi_round_shift(0, 63));
-    /* Random 64-bit values, every shift. */
+    TEST_ASSERT_TRUE(0 == epi_round_shift(0, 62));
+    /* Random values in [−2^62, 2^62), every shift. */
     xs64_state = UINT64_C(0x9E3779B97F4A7C15);
     for (int i = 0; i < 200000; i++) {
-        int64_t x = wrap_i64(xorshift64(&xs64_state)) >> (i % 61); /* arithmetic shift of a test input only */
-        for (unsigned s = 1; s <= 63; s++) {
+        int64_t x = wrap_i64(xorshift64(&xs64_state)) >> (1 + i % 60);
+        for (unsigned s = 1; s <= 62; s++) {
             int64_t got = epi_round_shift(x, s);
             if (got != round_shift_oracle(x, s)) {
                 fail_msg("round_shift(%lld, %lld) = %lld", x, s, got);
-            }
-            if (x != INT64_MIN && epi_round_shift(-x, s) != -got) {
-                fail_msg("round_shift odd symmetry x=%lld s=%lld got=%lld", x, s, got);
             }
         }
     }
@@ -794,7 +791,7 @@ static void fnv_i32(fnv_t* f, int32_t v) {
     fnv_u64(f, (uint64_t)(uint32_t)v, 4);
 }
 
-#define FP_ROUND_SHIFT UINT64_C(0x0152e98d5863b6d4)
+#define FP_ROUND_SHIFT UINT64_C(0xaf80dcfa0f7306e7)
 #define FP_CBRT_Q16 UINT64_C(0x2db8c2ac7b4e6115)
 #define FP_ISQRT64 UINT64_C(0xd8452e7d01f4fda7)
 #define FP_HYPOT_Q UINT64_C(0x8df70783eca2ad3a)
@@ -816,8 +813,8 @@ void test_math_fingerprints(void) {
     fnv_init(&f);
     xs64_state = UINT64_C(0x243F6A8885A308D3);
     for (int i = 0; i < 65536; i++) {
-        int64_t x = wrap_i64(xorshift64(&xs64_state));
-        for (unsigned s = 1; s <= 63; s++) {
+        int64_t x = wrap_i64(xorshift64(&xs64_state)) >> 1;
+        for (unsigned s = 1; s <= 62; s++) {
             fnv_u64(&f, (uint64_t)epi_round_shift(x, s), 8);
         }
     }

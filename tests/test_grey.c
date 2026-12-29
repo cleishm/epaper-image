@@ -1112,13 +1112,13 @@ static const uint64_t grey_goldens[2][3][3] = {
     {
         /* 4 levels: gradient */ {
             UINT64_C(0xc5cc69fade8d27e8),
-            UINT64_C(0xcd9073c7edad2066),
-            UINT64_C(0xa025ce465defc27c)
+            UINT64_C(0xc306e4cdd71db84e),
+            UINT64_C(0xf1572b3ac3ab450d)
         },
         /* 4 levels: hue ramp */
-        {UINT64_C(0x95ebc4424ce34bc8), UINT64_C(0x6302ba3f4228847f), UINT64_C(0x3a146e01d91ccfae)},
+        {UINT64_C(0x3b42d1d20a7b3d86), UINT64_C(0x7b43ddec16ff1c88), UINT64_C(0xe722987b8b05279b)},
         /* 4 levels: noise */
-        {UINT64_C(0xb0626401ceb68118), UINT64_C(0x37615342db2e00d6), UINT64_C(0xeb03f06cc5d3f37d)},
+        {UINT64_C(0xa3b9b365eec44539), UINT64_C(0x37615342db2e00d6), UINT64_C(0xeb03f06cc5d3f37d)},
     },
     {
         /* 2 levels: gradient */ {

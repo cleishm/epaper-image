@@ -3,7 +3,7 @@
  *
  * Integer only. Linear RGB, the working value, the error and OKLab
  * are Q16 in int32. Products are computed in int64 and narrowed with
- * epi_round_shift (round half away from zero).
+ * epi_round_shift (round half up).
  *
  * Error memory: one row of (width + 2·EPI_DITHER_ERR_PAD) Q16 triples plus a
  * carry. A cell ahead of the scan stores the current row, and a cell behind it
@@ -152,15 +152,12 @@ void epi_dither_damp(const epi_colour_tables_t* tb, const int32_t e[3], int32_t 
  * so the four parts sum to e exactly.
  */
 static EPI_FS_SPLIT void fs_split(int32_t e, int32_t parts[4]) {
-    const uint32_t m = epi_abs32(e);
-    if (m < (UINT32_C(1) << 28)) {
-        /* epi_round_shift(k·e, 4) is ±((k·|e| + 8) >> 4) with the sign of
-         * e. For |e| < 2^28 every term fits 32 bits (7·|e| + 8 < 2^31), so
-         * these are the same values as the 64-bit path below. */
-        const int32_t q7 = (int32_t)((7u * m + 8u) >> 4);
-        const int32_t q3 = (int32_t)((3u * m + 8u) >> 4);
-        const int32_t q5 = (int32_t)((5u * m + 8u) >> 4);
-        const int32_t p7 = e < 0 ? -q7 : q7, p3 = e < 0 ? -q3 : q3, p5 = e < 0 ? -q5 : q5;
+    if (epi_abs32(e) < (UINT32_C(1) << 28)) {
+        /* epi_round_shift(k·e, 4) in 32 bits: 7·|e| + 8 < 2^31, so these are
+         * the same values as the 64-bit path below. */
+        const int32_t p7 = (7 * e + 8) >> 4;
+        const int32_t p3 = (3 * e + 8) >> 4;
+        const int32_t p5 = (5 * e + 8) >> 4;
         parts[0] = p7;
         parts[1] = p3;
         parts[2] = p5;
