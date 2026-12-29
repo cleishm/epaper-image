@@ -43,6 +43,10 @@ new member.
   search stops earlier.
 - The colour converter's workspace holds the kept L\*src rows and about 2 KB of
   per-row colour caches (see **Memory** above).
+- The ESP-IDF component is always compiled with `-O2`, whatever the project's
+  optimisation level (ESP-IDF's default is `-Og`).
+- A top-level CMake build with no build type is now a `Release` build. It was
+  compiled with no optimisation.
 
 ### Fixed
 

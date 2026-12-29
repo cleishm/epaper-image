@@ -13,7 +13,9 @@ if(ESP_PLATFORM)
     )
     # Determinism (design.md "Fixed-point arithmetic and determinism"):
     # no FMA contraction in init-time double code.
-    target_compile_options(${COMPONENT_LIB} PRIVATE -ffp-contract=off)
+    # -O2 whatever the project's level (ESP-IDF's default is -Og): the per-pixel
+    # loops dominate a render.
+    target_compile_options(${COMPONENT_LIB} PRIVATE -ffp-contract=off -O2)
     # IDF builds gnu17, so epi_fp.h cannot rely on __STRICT_ANSI__.
     target_compile_definitions(${COMPONENT_LIB} PRIVATE EPI_FP_CONTRACT_OFF)
     return()
@@ -31,6 +33,12 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(EPAPER_IMAGE_IS_TOP_LEVEL ON)
 else()
     set(EPAPER_IMAGE_IS_TOP_LEVEL OFF)
+endif()
+
+# Without a build type, single-configuration generators compile with no
+# optimisation. A project that includes this one chooses its own.
+if(EPAPER_IMAGE_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
 option(EPAPER_IMAGE_BUILD_TESTS "Build tests" ${EPAPER_IMAGE_IS_TOP_LEVEL})

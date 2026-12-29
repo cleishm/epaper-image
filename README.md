@@ -363,6 +363,10 @@ CMake options:
 | `EPAPER_IMAGE_BUILD_FUZZ` | off | Build the randomised API test, for sanitizer runs (needs `EPAPER_IMAGE_BUILD_TESTS`) |
 | `EPAPER_IMAGE_BUILD_DOCS` | off | Add a `docs` target that runs Doxygen |
 
+At top level, the build type defaults to `Release`. A project that includes the
+library sets its own: without `CMAKE_BUILD_TYPE`, CMake compiles with no
+optimisation, which is several times slower.
+
 ```bash
 cmake -B build
 cmake --build build
