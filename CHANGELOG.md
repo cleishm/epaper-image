@@ -50,6 +50,8 @@ new member.
 
 ### Fixed
 
+- `find_package(epaper_image 0.x)` no longer accepts another minor version, which
+  before 1.0 can break the API.
 - `convert` shows `--background` through the transparent areas of an image. It
   showed the colour stored under them, often black.
 

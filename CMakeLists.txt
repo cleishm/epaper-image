@@ -159,10 +159,11 @@ configure_package_config_file(
     INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/epaper_image
 )
 
+# Before 1.0, a minor version can break the API.
 write_basic_package_version_file(
     ${CMAKE_CURRENT_BINARY_DIR}/epaper_imageConfigVersion.cmake
     VERSION ${PROJECT_VERSION}
-    COMPATIBILITY SameMajorVersion
+    COMPATIBILITY SameMinorVersion
 )
 
 install(FILES
